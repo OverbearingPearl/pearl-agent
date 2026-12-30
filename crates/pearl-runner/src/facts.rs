@@ -1,121 +1,54 @@
-//! facts --- the small statements the loop adds around the model's own work.
+//! facts --- the few statements the harness adds around the model's own work.
 //!
-//! The prompt is the model's; this module owns only the few facts the harness
-//! must add: a page it wrote, an overflow note, a row's handover, and the
-//! compact status line appended to each request. Everything is rebuilt from
-//! the row and kept short, so it never turns into a second prompt.
+//! The prompt and the loop are the model's; this module owns only the compact
+//! status line the normal row currently appends after every turn, and the
+//! handover a settled row leaves for the next one.
 
-use pearl_core::{Node, NodeId, Queue};
+use pearl_core::Node;
 use pearl_cost::tokens;
 
-/// The page a round wrote to stand in for the rounds before it.
-pub fn carry(said: &str) -> Option<String> {
-    let mut inside = false;
-    let mut page = String::new();
-    for line in said.lines() {
-        if inside {
-            if line.trim_start().starts_with("```") {
-                let page = page.trim();
-                return (!page.is_empty()).then(|| page.to_string());
-            }
-            page.push_str(line);
-            page.push('\n');
-        } else if opens_a_page(line) {
-            inside = true;
+/// Python's `{n:,}` thousands separator.
+pub(crate) fn commas(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
         }
+        out.push(ch);
     }
-    None
+    out
 }
 
-fn opens_a_page(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix("```")
-        .is_some_and(|tag| tag.trim() == "carry")
-}
-
-/// The round's words with the page taken out.
-pub fn without_page(said: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut inside = false;
-    for line in said.lines() {
-        if inside {
-            if line.trim_start().starts_with("```") {
-                inside = false;
-            }
-            continue;
-        }
-        if opens_a_page(line) {
-            inside = true;
-            continue;
-        }
-        out.push(line);
-    }
-    out.join("\n").trim().to_string()
-}
-
-/// The compact status line appended at the tail of each request.
-///
-/// It is not stored in the log: because it sits last, the next request shares
-/// the whole prior prefix and only pays for this small line again.
+/// The normal-row status line, currently in FreeHand's exact shape.
+/// `cost_usd` is absent when the endpoint did not report money; FreeHand then
+/// omits the cost field.
+#[allow(clippy::too_many_arguments)]
 pub fn status(
-    round: usize,
-    soft: usize,
-    hard: usize,
-    carried: u32,
-    point: u32,
-    spent: pearl_cost::Cost,
-    root: Option<&std::path::Path>,
-    anchor: Option<&str>,
-    asking_price: bool,
-    folded: bool,
+    turn: u32,
+    context_tokens: u32,
+    context_window: Option<u32>,
+    input_tokens: u64,
+    cached_tokens: u64,
+    output_tokens: u64,
+    cost_usd: Option<f64>,
+    elapsed_secs: f64,
 ) -> String {
-    let ceiling = if hard == usize::MAX {
-        String::from("\u{221e}")
-    } else {
-        hard.to_string()
+    let window = match context_window {
+        Some(window) if window > 0 => format!(" / {}", commas(u64::from(window))),
+        _ => String::new(),
     };
-    let mut line = format!(
-        "[harness] turn {round}/{ceiling} | context {} / {} fold | spent {} up ({}% cached) {} down, {:.1}s",
-        tokens(carried),
-        tokens(point),
-        tokens(spent.up),
-        spent.cache_rate().unwrap_or(0),
-        tokens(spent.down),
-        spent.ms as f64 / 1000.0,
-    );
-    if let Some(root) = root {
-        line.push_str(&format!(" | cwd {}", pearl_core::paths::display_path(root)));
-    }
-    if round == 1
-        && let Some(anchor) = anchor
-        && !anchor.is_empty()
-    {
-        line.push_str(" | ");
-        line.push_str(anchor);
-    }
-    if asking_price {
-        line.push_str(" | this row has no price yet: include one ```plan block (rounds: N, tokens: N, minutes: N) in this answer");
-    }
-    if hard != usize::MAX && round >= hard {
-        line.push_str(" | hard turn limit reached: answer now without tools");
-    } else if soft != usize::MAX && round >= soft {
-        line.push_str(
-            " | start concluding: verify only what is needed, then answer or name the blocker",
-        );
-    } else if carried >= point {
-        line.push_str(" | context is nearly full: write a ```carry page with what matters and what is left, then continue");
-    }
-    if folded {
-        line.push_str(" | folded results keep [seq N]: call read {\"seq\": N} to get one back");
-    }
-    line
-}
-
-/// The line a request carries when the window refused it and rounds were left
-/// out to make it fit.
-pub fn left_out(rounds: usize) -> String {
+    let cost = match cost_usd {
+        Some(cost) => format!(" | ${cost:.2}"),
+        None => String::new(),
+    };
     format!(
-        "[harness] {rounds} older turns were left out of this request to fit the window; the log keeps them"
+        "[harness] turn {turn} | context {}{window} tokens | total in {} (cached {}) out {}{cost} | {:.1} min elapsed",
+        commas(u64::from(context_tokens)),
+        commas(input_tokens),
+        commas(cached_tokens),
+        commas(output_tokens),
+        elapsed_secs / 60.0
     )
 }
 
@@ -216,9 +149,8 @@ const HANDOVER_WORD: usize = 160;
 /// The line is rebuilt from the node alone: the count and names of the paths
 /// it wrote, the commits it landed, the price it promised, the rounds and
 /// tokens it spent, and -- for a row that answered -- the last line it
-/// established plus the gap and first move it offered in its `next` block.
-/// Nothing is written by a second model call and nothing is random; an older
-/// node without paths or a result simply carries less.
+/// established. Nothing is written by a second model call and nothing is
+/// random; an older node without paths or a result simply carries less.
 pub fn handover(node: &Node, stopped: Option<&str>) -> String {
     let title = clip_one_line(&node.title, HANDOVER_WORD);
     let moved = changed(node);
@@ -305,33 +237,6 @@ fn last_line(said: &str) -> String {
         .to_string()
 }
 
-/// The title of the row that continues `id`'s chain: the chain root's own
-/// title, clipped to one line. Reading the root rather than `id` is what keeps
-/// a chain's titles from nesting -- a continuation's own title already says
-/// `Continue "..."`, so re-wrapping it every row grows a quoted-quote stack
-/// the surface cannot read and a title that never stops. Clipping also keeps
-/// the title one line and unescaped.
-pub fn continuation_title(queue: &Queue, id: NodeId) -> String {
-    let mut at = Some(id);
-    let mut seen = std::collections::HashSet::new();
-    let mut root = None;
-    while let Some(row) = at {
-        if !seen.insert(row) {
-            break;
-        }
-        let Some(node) = queue.get(row) else {
-            break;
-        };
-        root = Some(node.title.clone());
-        at = node.opened_after;
-    }
-    let root = root.unwrap_or_default();
-    format!(
-        "Continue \"{}\" after it reached its round limit",
-        clip_one_line(&root, HANDOVER_WORD)
-    )
-}
-
 fn clip_one_line(said: &str, limit: usize) -> String {
     let line = said.lines().next().unwrap_or_default().trim();
     match line.char_indices().nth(limit) {
@@ -345,59 +250,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn given_a_folded_history_the_status_names_the_seq_door() {
-        let line = status(
-            3,
-            8,
-            16,
-            12_000,
-            48_000,
-            pearl_cost::Cost::default(),
-            None,
-            None,
-            false,
-            true,
+    fn status_line_has_the_normal_rows_shape() {
+        assert_eq!(
+            status(
+                7,
+                12_345,
+                Some(200_000),
+                50_000,
+                1_234,
+                2_000,
+                Some(0.1234),
+                90.0
+            ),
+            "[harness] turn 7 | context 12,345 / 200,000 tokens | total in 50,000 (cached 1,234) out 2,000 | $0.12 | 1.5 min elapsed"
         );
-        assert!(
-            line.contains("read {\"seq\": N}"),
-            "the status did not say how a folded result comes back: {line}"
+        assert_eq!(
+            status(1, 10, None, 10, 0, 2, None, 3.0),
+            "[harness] turn 1 | context 10 tokens | total in 10 (cached 0) out 2 | 0.1 min elapsed"
         );
-    }
-
-    #[test]
-    fn given_infinite_ceilings_the_status_spells_infinity_and_never_asks_to_conclude() {
-        let line = status(
-            100,
-            usize::MAX,
-            usize::MAX,
-            500,
-            48_000,
-            pearl_cost::Cost::default(),
-            None,
-            None,
-            false,
-            false,
-        );
-        assert!(line.contains("turn 100/\u{221e}"), "status: {line}");
-        assert!(!line.contains("start concluding"), "status: {line}");
-        assert!(!line.contains("hard turn limit"), "status: {line}");
-    }
-
-    #[test]
-    fn given_no_fold_the_status_does_not_mention_seq() {
-        let line = status(
-            2,
-            8,
-            16,
-            500,
-            48_000,
-            pearl_cost::Cost::default(),
-            None,
-            None,
-            false,
-            false,
-        );
-        assert!(!line.contains("[seq N]"), "status: {line}");
     }
 
     fn finished(title: &str, result: Option<&str>) -> Node {

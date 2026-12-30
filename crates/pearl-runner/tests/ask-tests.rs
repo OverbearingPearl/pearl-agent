@@ -6,20 +6,17 @@
 use std::sync::{Arc, Mutex};
 
 use pearl_core::{NodeId, NodeState, Queue};
-use pearl_log::{Role, Store};
+use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::Runner;
-use pearl_settings::{Flow, Settings};
+use pearl_settings::Settings;
 use rstest::rstest;
 use tempfile::TempDir;
 
-/// The human-answer stories cover the cautious flow, where a question really
-/// waits for the human. Aggressive answers its own questions; those stories
-/// live in continue-tests.
-fn cautious() -> Settings {
-    let settings = Settings::new("mock");
-    settings.set_flow(Flow::Cautious);
-    settings
+/// Normal rows ask the human and wait; a oneshot row is the one that decides
+/// for itself, and those stories live in continue-tests.
+fn settings() -> Settings {
+    Settings::new("mock")
 }
 
 /// A provider that asks one question through the tool, then answers.
@@ -78,7 +75,7 @@ async fn given_a_task_that_asks_when_the_human_answers_then_the_runner_carries_o
         store,
         "mock",
     )
-    .with_settings(cautious());
+    .with_settings(settings());
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
@@ -126,7 +123,7 @@ async fn given_a_human_who_reads_before_answering_when_they_answer_then_the_roun
         store,
         "mock",
     )
-    .with_settings(cautious());
+    .with_settings(settings());
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
@@ -219,7 +216,7 @@ async fn shaped_while_waiting(
         store,
         "mock",
     )
-    .with_settings(cautious());
+    .with_settings(settings());
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
         for _ in 0..200 {
@@ -342,15 +339,10 @@ impl Provider for Listed {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_request_still_names_the_list()
+async fn given_a_row_that_answered_a_question_when_the_next_request_is_made_then_it_still_names_the_list()
  {
     let dir = TempDir::new().unwrap();
-    let mut store = Store::open(dir.path().join("log.jsonl")).unwrap();
-    for i in 0..20 {
-        store
-            .append(Role::Assistant, format!("round {i}: {}", "x".repeat(400)))
-            .unwrap();
-    }
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("give the topic a glyph that reads as a heading");
     let runner = Runner::new(
@@ -362,11 +354,7 @@ async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_re
         store,
         "mock",
     )
-    .with_settings({
-        let settings = cautious();
-        settings.apply("window 1000").unwrap();
-        settings
-    });
+    .with_settings(settings());
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
@@ -382,15 +370,7 @@ async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_re
     answered.await.unwrap();
 
     let asked = runner.provider().asked.lock().unwrap();
-    let last = asked
-        .iter()
-        .filter(|r| {
-            !r.messages
-                .iter()
-                .any(|m| m.content.contains("You are folding"))
-        })
-        .next_back()
-        .expect("the run made no request of the task");
+    let last = asked.last().expect("the run made no request of the task");
     let said = last
         .messages
         .iter()

@@ -9,12 +9,11 @@
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_provider::ToolSpec;
 use pearl_sandbox as sandbox;
-use pearl_sandbox::{ConfinedChild, Network, Policy};
+use pearl_sandbox::{ConfinedChild, Network, Policy, SpawnOptions};
 use pearl_tools::{EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,107 +56,226 @@ fn stamp(path: &Path) -> Stamp {
     }
 }
 
-/// A fresh scratch file one shell call's output lands in.
-///
-/// It must never be a fixed name in the workspace: a command (or the model)
-/// that creates a directory called `.pearl-out` would otherwise make every
-/// later shell call fail with `Is a directory` before the shell could start.
-/// Each call takes the next name and opens it with `create_new`, so an
-/// existing file or directory at one name is skipped rather than reused.
-///
-/// On Unix the capture lives in the OS temp directory and the child only
-/// inherits its open handle. On Windows `cmd` needs a real path for its
-/// redirection and parses the command line itself, so the capture is a unique
-/// `.pearl-out-<pid>-<n>` in the workspace root -- already ignored by
-/// `.pearl-*` -- and never the fixed `.pearl-out`. The file is removed when
-/// this guard drops, on every exit path including a timeout.
-struct Capture {
-    path: PathBuf,
-    script: Option<PathBuf>,
+/// The normal-row shell output bound, currently FreeHand's
+/// `tool_output_max_chars` default.
+const TOOL_OUTPUT_MAX_CHARS: usize = 40_000;
+/// The normal-row shell reads at most this much of an output file: all of it
+/// is no larger, otherwise the first and last 2 MB around an omission marker.
+const OUTPUT_HEAD_TAIL_BYTES: u64 = 4_000_000;
+const OUTPUT_EDGE_BYTES: usize = 2_000_000;
+/// The normal-row bash timeout default and ceiling, currently FreeHand's.
+const BASH_DEFAULT_SECS: u64 = 120;
+const BASH_MAX_SECS: u64 = 86_400;
+
+/// The normal-row middle truncation, currently following FreeHand's
+/// `truncate_middle`: keep the head and tail and say what was cut.
+fn truncate_middle(text: &str, limit: usize, full_path: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if limit == 0 || chars.len() <= limit {
+        return text.to_string();
+    }
+    let head = limit / 2;
+    let tail = limit - head;
+    let removed = chars.len() - head - tail;
+    let where_ = if full_path.is_empty() {
+        String::new()
+    } else {
+        format!("; full output: {full_path}")
+    };
+    let head: String = chars[..head].iter().collect();
+    let tail: String = chars[chars.len() - tail..].iter().collect();
+    format!("{head}\n…[{removed} chars truncated{where_}]…\n{tail}")
 }
 
-impl Capture {
-    fn new(root: &Path) -> std::io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = {
-            #[cfg(target_os = "windows")]
-            {
-                root.to_path_buf()
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = root;
-                std::env::temp_dir()
-            }
-        };
-        for _ in 0..256 {
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = dir.join(format!(".pearl-out-{}-{n}", std::process::id()));
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            match options.open(&path) {
-                Ok(_) => return Ok(Self { path, script: None }),
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::AlreadyExists
-                        || e.kind() == std::io::ErrorKind::IsADirectory =>
-                {
-                    continue;
-                }
-                Err(e) => {
-                    return Err(std::io::Error::new(
-                        e.kind(),
-                        format!("{}: {e}", path.display()),
-                    ));
-                }
+/// Read a shell output file the normal row does: the whole file when it is
+/// no larger than 4 MB, otherwise its first and last 2 MB with a note in the
+/// middle naming the file the full output is in.
+fn read_output_file(path: &Path, size: u64) -> Vec<u8> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    if size <= OUTPUT_HEAD_TAIL_BYTES {
+        let mut raw = Vec::new();
+        let _ = file.read_to_end(&mut raw);
+        return raw;
+    }
+    let mut raw = vec![0u8; OUTPUT_EDGE_BYTES];
+    if file.read_exact(&mut raw).is_err() {
+        raw.clear();
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = file.read_to_end(&mut raw);
+        return raw;
+    }
+    raw.extend_from_slice(
+        format!(
+            "\n…[{} bytes omitted here; full output: {}]…\n",
+            size - OUTPUT_HEAD_TAIL_BYTES,
+            path.display()
+        )
+        .as_bytes(),
+    );
+    let _ = file.seek(SeekFrom::Start(size - OUTPUT_EDGE_BYTES as u64));
+    let mut tail = vec![0u8; OUTPUT_EDGE_BYTES];
+    let read = file.read(&mut tail).unwrap_or(0);
+    tail.truncate(read);
+    raw.extend_from_slice(&tail);
+    raw
+}
+
+/// Decode shell output as UTF-8 with replacement, as both harness profiles do.
+fn decode_output(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Python's `int(float(raw_timeout))`, currently as FreeHand's `tool_bash`
+/// accepts it.
+fn parse_timeout(raw: &Value) -> Result<i64, ()> {
+    match raw {
+        Value::Number(number) => {
+            if let Some(seconds) = number.as_i64() {
+                Ok(seconds)
+            } else {
+                let seconds = number.as_f64().ok_or(())?;
+                Ok(seconds.trunc() as i64)
             }
         }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("no unused capture name was available in {}", dir.display()),
-        ))
+        Value::String(text) => {
+            let seconds: f64 = text.trim().parse().map_err(|_| ())?;
+            Ok(seconds.trunc() as i64)
+        }
+        Value::Bool(flag) => Ok(i64::from(*flag)),
+        _ => Err(()),
     }
+}
 
-    fn path(&self) -> &Path {
-        &self.path
+/// Find a shell: bash, else sh, on POSIX; Git Bash on Windows (currently
+/// following FreeHand's `osutil.find_bash`).
+#[cfg(not(target_os = "windows"))]
+fn find_bash() -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for wanted in ["bash", "sh"] {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(wanted);
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
     }
+    None
+}
 
-    /// On Windows the command goes into a batch file because `cmd` parses the
-    /// raw command line and does not undo the C runtime's quoting (ADR 19).
-    /// The script shares the capture's unique stem, so neither is ever the
-    /// fixed `.pearl-out` name a model can collide with.
+/// Currently follows FreeHand's Windows lookup: `PEARL_BASH`, else the Git
+/// for Windows that `git` belongs to, else the usual install paths, else a
+/// bash on PATH that is not the WSL launcher.
+#[cfg(target_os = "windows")]
+fn find_bash() -> Option<String> {
+    fn is_wsl_launcher(path: &str) -> bool {
+        let lower = path.to_ascii_lowercase();
+        lower.contains("\\system32\\")
+            || lower.contains("\\sysnative\\")
+            || lower.contains("\\windowsapps\\")
+    }
+    fn usable(path: &Path) -> bool {
+        path.is_file() && !is_wsl_launcher(&path.to_string_lossy())
+    }
+    if let Ok(named) = std::env::var("PEARL_BASH") {
+        return usable(Path::new(&named)).then_some(named);
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(hit) = which("git") {
+        let location = pearl_core::paths::real(Path::new(&hit));
+        if let Some(parent) = location.parent() {
+            if let Some(root) = parent.parent() {
+                candidates.push(root.join("bin").join("bash.exe"));
+            }
+            if let Some(root) = parent.parent().and_then(Path::parent) {
+                candidates.push(root.join("bin").join("bash.exe"));
+            }
+        }
+    }
+    for variable in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+        if let Ok(root) = std::env::var(variable) {
+            candidates.push(Path::new(&root).join("Git").join("bin").join("bash.exe"));
+        }
+    }
+    if let Ok(root) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            Path::new(&root)
+                .join("Programs")
+                .join("Git")
+                .join("bin")
+                .join("bash.exe"),
+        );
+    }
+    for candidate in candidates {
+        if usable(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    which("bash").filter(|found| !is_wsl_launcher(found))
+}
+
+#[cfg(target_os = "windows")]
+fn which(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    let suffixes = [".exe", ".cmd", ".bat", ""];
+    for dir in std::env::split_paths(&path) {
+        for suffix in suffixes {
+            let candidate = dir.join(format!("{name}{suffix}"));
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// The shell argv: POSIX `bash -lc command`; Windows carries the
+/// command in the environment (or a file when too long) and evals it.
+fn bash_argv(shell: &str, command: &str, env: &mut Vec<(String, String)>) -> Vec<String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = env;
+        vec![shell.to_string(), String::from("-lc"), command.to_string()]
+    }
     #[cfg(target_os = "windows")]
-    fn write_script(&mut self, command: &str) -> std::io::Result<PathBuf> {
-        use std::io::Write as _;
-        let script = self.path.with_extension("cmd");
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&script)?;
-        // `cmd` reads a batch file in the active code page while the command
-        // arrives as UTF-8. Switch the interpreter to UTF-8 before the command
-        // line, or a Chinese Windows reads every non-ASCII byte as CP936.
-        // A model writes the command with the newlines it saw in its own
-        // context. `cmd` reads a batch file line by line and expects CRLF, so
-        // every embedded newline is folded to the batch file's own ending.
-        let command = command.replace("\r\n", "\n").replace('\n', "\r\n");
-        file.write_all(format!("@echo off\r\nchcp 65001 >NUL 2>NUL\r\n{command}\r\n").as_bytes())?;
-        self.script = Some(script.clone());
-        Ok(script)
+    {
+        const EVAL: &str = "__fh=$__PEARL_COMMAND; unset __PEARL_COMMAND; eval \"$__fh\"";
+        const EVAL_FILE: &str = "__fh=$(<\"$__PEARL_COMMAND_FILE\"); rm -f \"$__PEARL_COMMAND_FILE\"; unset __PEARL_COMMAND_FILE; eval \"$__fh\"";
+        if command.encode_utf16().count() <= 30_000 {
+            env.push((String::from("__PEARL_COMMAND"), command.to_string()));
+            vec![shell.to_string(), String::from("-lc"), String::from(EVAL)]
+        } else {
+            let path = std::env::temp_dir().join(format!(
+                "pearl-command-{}-{}.sh",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let _ = std::fs::write(&path, command);
+            env.push((
+                String::from("__PEARL_COMMAND_FILE"),
+                path.to_string_lossy().replace('\\', "/"),
+            ));
+            vec![
+                shell.to_string(),
+                String::from("-lc"),
+                String::from(EVAL_FILE),
+            ]
+        }
     }
 }
 
-impl Drop for Capture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-        if let Some(script) = &self.script {
-            let _ = std::fs::remove_file(script);
-        }
-    }
+/// What the oneshot local environment returns for one bash call (currently
+/// following mini-swe-agent's local environment).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OneshotBash {
+    pub output: String,
+    pub returncode: i32,
+    pub exception_info: String,
 }
 
 /// The tools one runner may call, bound to a workspace and a policy.
@@ -198,9 +316,15 @@ pub struct ToolRegistry {
     /// command is the one thing in a round that cannot be walked away from
     /// between calls, so the wait asks the row whether it is still wanted.
     row: Option<(Queue, NodeId)>,
-    /// The longest a command may run, from the human's settings. `None` is a
-    /// launch that asked for no bound.
-    limit: Option<Duration>,
+    /// The row session directory (`<store-dir>`): shell output files live
+    /// under `log/outputs` and the shell sees it as `PEARL_SESSION`.
+    session: Option<PathBuf>,
+    /// The current model turn, named in the output file (`t001_c1.txt`).
+    turn: u32,
+    /// How many bash calls have run in this turn, named in the output file.
+    bash_call: u32,
+    /// Whether this registry is acting for a oneshot row.
+    oneshot: bool,
     /// The root the launch was given, and the discovery scope that belongs
     /// to it, so a row can be pointed at a topic's worktree and back again.
     /// `home_scope` is the object the surface edits; `scope` is the scope of
@@ -222,9 +346,9 @@ pub struct ToolRegistry {
     /// another repository.
     gitlinks_cache: Arc<Mutex<HashMap<PathBuf, Arc<Vec<String>>>>>,
     gitlinks: Arc<Vec<String>>,
-    /// The conversation log, so `read {"seq": N}` can resolve a folded
-    /// output's entry number (ADR 79). It is the same log for every line in
-    /// this conversation and never follows a worktree root.
+    /// The conversation log, so `read {"seq": N}` can resolve a log entry's
+    /// number (ADR 79). It is the same log for every line in this conversation
+    /// and never follows a worktree root.
     store: Option<pearl_log::Store>,
 }
 
@@ -247,7 +371,10 @@ impl ToolRegistry {
             push_rejected: None,
             commits: 0,
             row: None,
-            limit: None,
+            session: None,
+            turn: 0,
+            bash_call: 0,
+            oneshot: false,
             home: root.to_path_buf(),
             home_key,
             scope: home_scope.clone(),
@@ -323,7 +450,7 @@ impl ToolRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache
             .entry(key.to_path_buf())
-            .or_insert_with(|| Arc::new(pearl_git::worktree::gitlink_paths(root)))
+            .or_insert_with(|| Arc::new(pearl_git::submodule::gitlink_paths(root)))
             .clone()
     }
 
@@ -344,7 +471,10 @@ impl ToolRegistry {
             push_rejected: None,
             commits: 0,
             row: None,
-            limit: self.limit,
+            session: self.session.clone(),
+            turn: self.turn,
+            bash_call: self.bash_call,
+            oneshot: self.oneshot,
             home: self.home.clone(),
             home_key: self.home_key.clone(),
             home_scope: self.home_scope.clone(),
@@ -376,8 +506,8 @@ impl ToolRegistry {
         self
     }
 
-    /// Attach the conversation log this launch reads entries from, so a fold
-    /// line's `[seq N]` is a real handle the model can call `read` on.
+    /// Attach the conversation log this launch reads entries from, so an
+    /// entry number is a real handle the model can call `read` on.
     pub fn with_store(mut self, store: pearl_log::Store) -> Self {
         self.store = Some(store);
         self
@@ -396,12 +526,34 @@ impl ToolRegistry {
         self
     }
 
-    /// The longest a shell command may run. A bound is not this tool's
-    /// opinion about a build: it is the human's setting, read here because
-    /// the wait is where a command that never ends has to be given up on.
-    pub fn with_limit(mut self, limit: Option<Duration>) -> Self {
-        self.limit = limit;
+    /// Point shell output files and `PEARL_SESSION` at the session directory
+    /// for this row.
+    pub fn with_session(mut self, session: impl Into<PathBuf>) -> Self {
+        self.session = Some(session.into());
         self
+    }
+
+    /// The same session directory on a registry owned by the runner.
+    pub fn set_session(&mut self, session: impl Into<PathBuf>) {
+        self.session = Some(session.into());
+    }
+
+    /// Start a new model turn: output files are `t{turn:03d}_c{k}.txt`.
+    pub fn set_turn(&mut self, turn: u32) {
+        self.turn = turn;
+        self.bash_call = 0;
+    }
+
+    /// Use the oneshot bash tool and execution rules (currently following
+    /// mini-swe-agent) for this row.
+    pub fn set_oneshot(&mut self, oneshot: bool) {
+        self.oneshot = oneshot;
+    }
+
+    fn session_dir(&self) -> PathBuf {
+        self.session.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("pearl-session-{}", std::process::id()))
+        })
     }
 
     /// Name the row whose calls these are, so a shell command running inside
@@ -713,10 +865,13 @@ impl ToolRegistry {
         self.base_dirty_ready = true;
     }
 
-    /// The tool specs offered to the model: read, search, and the writers
-    /// when the policy allows a write. A read-only launch is not offered a
-    /// tool that would only refuse it.
+    /// The tool specs offered to the model. A oneshot row gets the single
+    /// bash tool; a normal row keeps Pearl's rich tools, with the bash spec
+    /// currently following FreeHand's.
     pub fn specs(&self) -> Vec<ToolSpec> {
+        if self.oneshot {
+            return vec![crate::oneshot::bash_spec()];
+        }
         let mut specs = vec![
             ToolSpec::new(
                 "read",
@@ -749,7 +904,7 @@ impl ToolRegistry {
         specs.push(ToolSpec::new(
             "bash",
             BASH_ABOUT,
-            json!({"type":"object","properties":{"command":{"type":"string"},"timeout_s":{"type":"integer","description":"seconds before the command is killed (default 120, max 600)"}},"required":["command"]}),
+            json!({"type":"object","properties":{"command":{"type":"string"},"timeout_s":{"type":"integer","description":"seconds before the command is killed"}},"required":["command"],"additionalProperties":false}),
         ));
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
@@ -778,91 +933,294 @@ impl ToolRegistry {
         }
     }
 
-    /// Run a shell command confined by the policy, capturing its output so the
-    /// model can read it. What changed is asked of git afterwards.
+    /// The normal-row bash (currently following FreeHand's `tool_bash`):
+    /// run `bash -lc` in the workspace, write combined stdout+stderr to
+    /// `<session>/log/outputs/tNNN_cK.txt`, and return the head/tail of that
+    /// file plus the exit/timeout line.
     async fn bash(&mut self, args: Value) -> ToolOutput {
-        let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
-            return ToolOutput::err("bash needs a command");
+        let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
+        let raw_timeout = match args.get("timeout_s") {
+            Some(Value::Null) | None => Value::from(BASH_DEFAULT_SECS),
+            Some(value) => value.clone(),
         };
-        let cap = self
-            .limit
-            .unwrap_or_else(|| Duration::from_secs(BASH_MAX_SECS));
-        let asked = args.get("timeout_s").and_then(Value::as_u64);
-        let seconds = asked
-            .map(|s| s.clamp(1, BASH_MAX_SECS))
-            .unwrap_or(BASH_DEFAULT_SECS);
-        let limit = Some(Duration::from_secs(seconds).min(cap));
+        let timeout = match parse_timeout(&raw_timeout) {
+            Ok(seconds) => seconds,
+            Err(()) => {
+                let shown = serde_json::to_string(&raw_timeout).unwrap_or_default();
+                let shown: String = shown.chars().take(200).collect();
+                return ToolOutput::err(format!(
+                    "bash: timeout_s must be a number of seconds, got {shown}; the command was not run"
+                ));
+            }
+        };
+        if timeout < 1 || timeout > BASH_MAX_SECS as i64 {
+            return ToolOutput::err(format!(
+                "bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
+            ));
+        }
+        let timeout = timeout as u64;
+        let root = self.workspace.root().to_path_buf();
+        let session = self.session_dir();
+        let out_dir = session.join("log").join("outputs");
+        if let Err(e) = std::fs::create_dir_all(&out_dir) {
+            return ToolOutput::err(format!("bash: cannot create the output directory: {e}"));
+        }
+        self.bash_call += 1;
+        let outfile = out_dir.join(format!("t{:03}_c{}.txt", self.turn, self.bash_call));
+        {
+            use std::io::Write as _;
+            let mut file = match std::fs::File::create(&outfile) {
+                Ok(file) => file,
+                Err(e) => {
+                    return ToolOutput::err(format!("bash: cannot open the output file: {e}"));
+                }
+            };
+            if let Err(e) = file
+                .write_all(format!("$ {cmd}\n").as_bytes())
+                .and_then(|_| file.flush())
+            {
+                return ToolOutput::err(format!("bash: cannot write the output file: {e}"));
+            }
+        }
+
+        let mut env: Vec<(String, String)> = vec![(
+            String::from("PEARL_SESSION"),
+            session.to_string_lossy().into_owned(),
+        )];
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("CHERE_INVOKING").is_none() {
+            env.push((String::from("CHERE_INVOKING"), String::from("1")));
+        }
+        let shell = match find_bash() {
+            Some(shell) => shell,
+            None => {
+                #[cfg(target_os = "windows")]
+                {
+                    const NO_BASH: &str = "no bash was found. Install Git for Windows (https://gitforwindows.org), which brings Git Bash, or set PEARL_BASH to the full path of bash.exe";
+                    return ToolOutput::err(format!("bash: {NO_BASH}; the command was not run"));
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    String::from("bash")
+                }
+            }
+        };
+        let argv = bash_argv(&shell, cmd, &mut env);
+        let program = argv.first().map(String::as_str).unwrap_or(&shell);
+        let args = argv.get(1..).unwrap_or(&[]);
+        let env_refs: Vec<(&str, &str)> = env
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+
         let policy = self.policy;
         self.ran_shell = true;
         self.committed = None;
         self.ensure_base_dirty();
-
-        let mut capture = match Capture::new(self.workspace.root()) {
-            Ok(capture) => capture,
-            Err(e) => return ToolOutput::err(format!("cannot create the shell capture: {e}")),
+        let started = Instant::now();
+        let root_text = root.to_string_lossy().into_owned();
+        let spawned = sandbox::spawn_with_options(
+            program,
+            args,
+            policy,
+            self.net,
+            &root_text,
+            SpawnOptions {
+                scratch: None,
+                env: &env_refs,
+                new_session: true,
+            },
+            sandbox::Sink::Append(&outfile),
+        );
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => return ToolOutput::err(format!("bash: the tool call failed ({e})")),
         };
-        let mut output = self
-            .run_capturing(command, &mut capture, policy, limit)
+        let ending = self
+            .weigh(&mut child, Some(Duration::from_secs(timeout)))
             .await;
-        let bytes = std::fs::read(capture.path()).unwrap_or_default();
-        let text = decode_output(&bytes);
-        // A push the remote refused is git's own fact, read off its words
-        // rather than off the command the shell was handed: the row that
-        // pushed and lost the race left its commits here, and `after_row`
-        // queues one retry row for them.
-        if output.is_error {
+        let dur = started.elapsed();
+        let (rc, killed) = match ending {
+            Ok(Ending::Code(code)) => (code.unwrap_or(if cfg!(unix) { -9 } else { 1 }), false),
+            Ok(Ending::OutOfTime { .. }) => (if cfg!(unix) { -9 } else { 1 }, true),
+            Ok(Ending::Stopped { .. }) => {
+                self.scope.invalidate();
+                self.touch_dirty();
+                return ToolOutput::err(String::from("stopped: the human took this task away"));
+            }
+            Err(e) => {
+                self.scope.invalidate();
+                self.touch_dirty();
+                return ToolOutput::err(format!("wait failed: {e}"));
+            }
+        };
+
+        let size = std::fs::metadata(&outfile).map(|m| m.len()).unwrap_or(0);
+        let raw = read_output_file(&outfile, size);
+        let text = decode_output(&raw);
+        let prefix = format!("$ {cmd}\n");
+        let text = text.strip_prefix(&prefix).unwrap_or(&text).to_string();
+        self.scope.invalidate();
+        self.touch_dirty();
+        if killed || rc != 0 {
             if let Some(said) = push_rejection(&text) {
                 self.push_rejected = Some(said);
             }
         } else if push_landed(&text) {
             self.push_rejected = None;
         }
-        drop(capture);
-        self.scope.invalidate();
-        self.touch_dirty();
 
-        const LIMIT: usize = 8000;
-        const EDGE: usize = 3200;
-        // A failed command keeps its whole capture before the middle is
-        // dropped for the model: the capture file is removed above, so once
-        // the middle is cut no copy of it is left for the failures log. A
-        // command that worked pays nothing for this.
-        let whole = output.is_error.then(|| text.clone());
-        let head = output.content.clone();
-        let text = if text.len() > LIMIT {
-            let head = floor(&text, EDGE);
-            let tail = ceil(&text, text.len() - EDGE);
-            format!(
-                "{}\n… {} bytes omitted …\n{}",
-                &text[..head],
-                tail.saturating_sub(head),
-                &text[tail..]
-            )
+        let shown = truncate_middle(&text, TOOL_OUTPUT_MAX_CHARS, &outfile.to_string_lossy());
+        let tail = if killed {
+            format!("[killed after {timeout}s timeout]")
         } else {
-            text
+            format!("[exit {rc}, {:.1}s]", dur.as_secs_f64())
         };
-        output.content = if text.trim().is_empty() {
-            head.clone()
+        let body = if shown.trim().is_empty() {
+            String::new()
         } else {
-            format!("{head}\n{}", text.trim_end())
+            format!("{}\n", shown.trim_end_matches('\n'))
         };
-        if let Some(whole) = whole {
-            output.raw = Some(if whole.trim().is_empty() {
-                head
-            } else {
-                format!("{head}\n{}", whole.trim_end())
-            });
-        }
-        if output.is_error {
-            if let Some(program) = sandbox::denied_program(&output.content) {
-                output.notice = Some(self.startup_notice(&program));
-            } else if let Some(said) = sandbox::refusal(policy, &output.content) {
-                let notice = self.refusal_notice(said);
-                output.content = format!("{}\n{notice}", output.content.trim());
-                output.notice = Some(notice);
+        let mut content = format!("{body}{tail}");
+        let is_error = killed || rc != 0;
+        let mut notice = None;
+        if is_error {
+            if let Some(program) = sandbox::denied_program(&text) {
+                notice = Some(self.startup_notice(&program));
+            } else if let Some(said) = sandbox::refusal(policy, &text) {
+                let notice_text = self.refusal_notice(said);
+                content = format!("{}\n{notice_text}", content.trim());
+                notice = Some(notice_text);
             }
         }
-        output
+        ToolOutput {
+            content,
+            is_error,
+            notice,
+            raw: is_error.then_some(text),
+        }
+    }
+
+    /// The oneshot local environment (currently following mini-swe-agent):
+    /// `sh -c` with five environment overrides, a 30 second timeout, the
+    /// process group killed on timeout, and raw stdout+stderr for JSON.
+    pub(crate) async fn oneshot_bash(&mut self, command: &Value) -> OneshotBash {
+        let command = match command {
+            Value::String(text) => text.clone(),
+            Value::Array(items) => items
+                .first()
+                .map(|item| match item {
+                    Value::String(text) => text.clone(),
+                    other => serde_json::to_string(other).unwrap_or_default(),
+                })
+                .unwrap_or_default(),
+            Value::Object(map) => map.keys().next().cloned().unwrap_or_default(),
+            other => {
+                let kind = match other {
+                    Value::Null => "NoneType",
+                    Value::Bool(_) => "bool",
+                    Value::Number(number) if number.is_f64() => "float",
+                    Value::Number(_) => "int",
+                    _ => "object",
+                };
+                return OneshotBash {
+                    output: String::new(),
+                    returncode: -1,
+                    exception_info: format!(
+                        "An error occurred while executing the command: '{kind}' object is not iterable"
+                    ),
+                };
+            }
+        };
+        let root = self.workspace.root().to_path_buf();
+        let tmp_dir = self.session_dir().join(".state").join("oneshot");
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        self.bash_call += 1;
+        let outfile = tmp_dir.join(format!("t{:03}_c{}.txt", self.turn, self.bash_call));
+        let _ = std::fs::File::create(&outfile);
+        let env_owned: Vec<(String, String)> = crate::oneshot::ENV
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        let env_refs: Vec<(&str, &str)> = env_owned
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        #[cfg(target_os = "windows")]
+        let (program, argv) = ("cmd", vec![String::from("/C"), command.clone()]);
+        #[cfg(not(target_os = "windows"))]
+        let (program, argv) = ("/bin/sh", vec![String::from("-c"), command.clone()]);
+        let policy = self.policy;
+        self.ran_shell = true;
+        self.committed = None;
+        self.ensure_base_dirty();
+        let root_text = root.to_string_lossy().into_owned();
+        let spawned = sandbox::spawn_with_options(
+            program,
+            &argv,
+            policy,
+            self.net,
+            &root_text,
+            SpawnOptions {
+                scratch: None,
+                env: &env_refs,
+                new_session: true,
+            },
+            sandbox::Sink::File(&outfile),
+        );
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = std::fs::remove_file(&outfile);
+                return OneshotBash {
+                    output: String::new(),
+                    returncode: -1,
+                    exception_info: format!("An error occurred while executing the command: {e}"),
+                };
+            }
+        };
+        let limit = Duration::from_secs(crate::oneshot::COMMAND_TIMEOUT_SECS);
+        let ending = self.weigh(&mut child, Some(limit)).await;
+        let (returncode, exception_info) = match ending {
+            Ok(Ending::Code(code)) => (
+                code.unwrap_or(if cfg!(unix) { -9 } else { 1 }),
+                String::new(),
+            ),
+            Ok(Ending::OutOfTime { .. }) => (
+                -1,
+                format!(
+                    "An error occurred while executing the command: Command '{command}' timed out after {} seconds",
+                    crate::oneshot::COMMAND_TIMEOUT_SECS
+                ),
+            ),
+            Ok(Ending::Stopped { .. }) => (
+                -1,
+                String::from(
+                    "An error occurred while executing the command: the human took this task away",
+                ),
+            ),
+            Err(e) => (
+                -1,
+                format!("An error occurred while executing the command: {e}"),
+            ),
+        };
+        let size = std::fs::metadata(&outfile).map(|m| m.len()).unwrap_or(0);
+        let output = decode_output(&read_output_file(&outfile, size));
+        let _ = std::fs::remove_file(&outfile);
+        self.scope.invalidate();
+        self.touch_dirty();
+        if returncode != 0 {
+            if let Some(said) = push_rejection(&output) {
+                self.push_rejected = Some(said);
+            }
+        } else if push_landed(&output) {
+            self.push_rejected = None;
+        }
+        OneshotBash {
+            output,
+            returncode,
+            exception_info,
+        }
     }
 
     /// The line the report carries when the OS refused a write: what was said,
@@ -997,105 +1355,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Run the command with its output captured to `capture`.
-    async fn run_capturing(
-        &self,
-        command: &str,
-        capture: &mut Capture,
-        policy: Policy,
-        limit: Option<Duration>,
-    ) -> ToolOutput {
-        #[cfg(target_os = "windows")]
-        {
-            let script = match capture.write_script(command) {
-                Ok(script) => script,
-                Err(e) => return ToolOutput::err(format!("cannot write the op script: {e}")),
-            };
-            if policy != Policy::WorkspaceWrite {
-                let _ = sandbox::permit_report(
-                    &self.workspace.root().to_string_lossy(),
-                    &[&script, capture.path()],
-                );
-            }
-            let named = |p: &std::path::Path| {
-                if p.parent()
-                    .is_some_and(|parent| same_path(parent, self.workspace.root()))
-                {
-                    p.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| p.to_string_lossy().into_owned())
-                } else {
-                    format!("\"{}\"", p.display())
-                }
-            };
-            let ran = format!("{} > {} 2>&1", named(&script), named(capture.path()));
-            return self
-                .bash_into(&ran, sandbox::Sink::None, policy, limit)
-                .await;
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            self.bash_into(command, sandbox::Sink::File(capture.path()), policy, limit)
-                .await
-        }
-    }
-
-    /// The platform's shell, run in the workspace, its words going to `sink`
-    /// and never to the terminal the human is reading.
-    async fn bash_into(
-        &self,
-        command: &str,
-        sink: sandbox::Sink<'_>,
-        policy: Policy,
-        limit: Option<Duration>,
-    ) -> ToolOutput {
-        let root = self.workspace.root().to_string_lossy().into_owned();
-        #[cfg(target_os = "windows")]
-        let (program, argv) = ("cmd", vec!["/C".to_string(), command.to_string()]);
-        #[cfg(not(target_os = "windows"))]
-        let (program, argv) = ("sh", vec!["-c".to_string(), command.to_string()]);
-        let spawned =
-            sandbox::spawn_with_scratch(program, &argv, policy, self.net, &root, None, sink);
-        let mut child = match spawned {
-            Ok(c) => c,
-            Err(e) => return ToolOutput::err(format!("could not spawn: {e}")),
-        };
-        let ended = self.weigh(&mut child, limit).await;
-        match ended {
-            Ok(Ending::Code(code)) => {
-                let code = code.unwrap_or(0);
-                let words = match sandbox::startup_refusal(code) {
-                    Some(said) => format!("exit {code}: {said}"),
-                    None => format!("exit {code}"),
-                };
-                ToolOutput {
-                    content: words,
-                    is_error: code != 0,
-                    notice: None,
-                    raw: None,
-                }
-            }
-            Ok(Ending::OutOfTime { still_running }) => {
-                let bound = match limit {
-                    Some(limit) => format!("{}s", limit.as_secs()),
-                    None => String::from("its bound"),
-                };
-                ToolOutput::err(format!(
-                    "stopped: the command ran past {bound}{}",
-                    if still_running {
-                        ", and this machine refused to stop it -- it is still running"
-                    } else {
-                        ""
-                    }
-                ))
-            }
-            Ok(Ending::Stopped { .. }) => {
-                ToolOutput::err(String::from("stopped: the human took this task away"))
-            }
-            Err(e) => ToolOutput::err(format!("wait failed: {e}")),
-        }
-    }
-
     /// Wait for the command, asking as it goes whether it is still wanted and
     /// whether it has run past its bound.
     ///
@@ -1152,20 +1411,9 @@ impl ToolRegistry {
     }
 }
 
-/// Default and hard per-command bounds.
-const BASH_DEFAULT_SECS: u64 = 120;
-const BASH_MAX_SECS: u64 = 600;
-
-/// What the shell tool tells the model about the shell it is talking to.
-///
-/// The platform's own utilities are named because the others cannot start:
-/// an MSYS program is ended by the loader inside the sandbox before it prints
-/// a word, and a model that reaches for `cat` three times learns nothing from
-/// three empty captures.
-#[cfg(windows)]
-const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windows), confined by the sandbox policy; use cmd and git.";
-#[cfg(not(windows))]
-const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
+/// The normal-row bash tool description, with the user it runs as (`root`),
+/// currently matching FreeHand's `TOOLS = tool_specs("root")`.
+const BASH_ABOUT: &str = "Run a bash command (bash -lc) as root in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.";
 
 /// What the commit tool tells the model about writing a message. The full
 /// house prompt stays on disk and is read only when a commit is actually
@@ -1230,68 +1478,8 @@ fn push_landed(text: &str) -> bool {
             && text.lines().any(|line| line.contains("->")))
 }
 
-/// Decode a shell capture as text.
-///
-/// The bytes are usually UTF-8. Windows `cmd` writes its own messages and
-/// builtin output in the OEM code page, so a Chinese Windows produces GBK
-/// bytes that `read_to_string` rejects; trying UTF-8 first and then the OEM
-/// code page keeps the words instead of returning an empty capture.
-fn decode_output(bytes: &[u8]) -> String {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return normalize_capture(text);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
-        let len = bytes.len().min(i32::MAX as usize) as i32;
-        let needed = unsafe {
-            MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0)
-        };
-        if needed > 0 {
-            let mut wide = vec![0u16; needed as usize];
-            let wrote = unsafe {
-                MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed)
-            };
-            if wrote > 0 {
-                return normalize_capture(&String::from_utf16_lossy(&wide[..wrote as usize]));
-            }
-        }
-    }
-    normalize_capture(&String::from_utf8_lossy(bytes))
-}
-
-/// Shells on Windows end their lines with CRLF; the model reads LF.
-fn normalize_capture(text: &str) -> String {
-    #[cfg(target_os = "windows")]
-    {
-        text.replace("\r\n", "\n")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        text.to_string()
-    }
-}
-
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
     ToolOutput::err(e.to_string())
-}
-
-/// The largest whole-character boundary at or below `at`.
-fn floor(text: &str, at: usize) -> usize {
-    let mut at = at.min(text.len());
-    while at > 0 && !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
-}
-
-/// The smallest whole-character boundary at or above `at`.
-fn ceil(text: &str, at: usize) -> usize {
-    let mut at = at.min(text.len());
-    while at < text.len() && !text.is_char_boundary(at) {
-        at += 1;
-    }
-    at
 }
 
 #[cfg(test)]
@@ -1299,34 +1487,95 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_shell_capture_gets_a_fresh_name_and_cleans_up() {
-        let root = tempfile::tempdir().unwrap();
-        let first = Capture::new(root.path()).unwrap();
-        let second = Capture::new(root.path()).unwrap();
-        assert_ne!(first.path(), second.path());
-        assert!(first.path().is_file());
-        assert!(second.path().is_file());
-        let first_path = first.path().to_path_buf();
-        let second_path = second.path().to_path_buf();
-        drop(first);
-        drop(second);
-        assert!(
-            !first_path.exists(),
-            "the guard left its capture behind: {}",
-            first_path.display()
+    fn truncate_middle_keeps_head_and_tail() {
+        let text = "abcdefghij";
+        assert_eq!(truncate_middle(text, 0, "/tmp/out"), text);
+        assert_eq!(truncate_middle(text, 20, "/tmp/out"), text);
+        assert_eq!(
+            truncate_middle(text, 6, "/tmp/out"),
+            "abc\n…[4 chars truncated; full output: /tmp/out]…\nhij"
         );
-        assert!(
-            !second_path.exists(),
-            "the guard left its capture behind: {}",
-            second_path.display()
+        assert_eq!(
+            truncate_middle(text, 6, ""),
+            "abc\n…[4 chars truncated]…\nhij"
         );
     }
 
     #[test]
-    fn given_invalid_utf8_when_a_capture_is_decoded_then_the_words_are_kept() {
+    fn given_invalid_utf8_when_output_is_decoded_then_the_words_are_kept() {
         let text = decode_output(b"hello \xff world\n");
         assert!(text.contains("hello"), "{text:?}");
         assert!(text.contains("world"), "{text:?}");
+    }
+
+    #[test]
+    fn parse_timeout_matches_python_int_float() {
+        assert_eq!(parse_timeout(&json!(5)), Ok(5));
+        assert_eq!(parse_timeout(&json!(5.9)), Ok(5));
+        assert_eq!(parse_timeout(&json!(" 7.8 ")), Ok(7));
+        assert_eq!(parse_timeout(&json!(true)), Ok(1));
+        assert_eq!(parse_timeout(&json!("abc")), Err(()));
+        assert_eq!(parse_timeout(&json!(null)), Err(()));
+    }
+
+    #[test]
+    fn a_large_output_file_keeps_its_head_and_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.txt");
+        let mut content = vec![b'a'; 2_000_000];
+        content.extend(std::iter::repeat_n(b'b', 2_000_001));
+        std::fs::write(&path, &content).unwrap();
+        let raw = read_output_file(&path, content.len() as u64);
+        let marker = format!(
+            "\n…[1 bytes omitted here; full output: {}]…\n",
+            path.display()
+        );
+        assert_eq!(raw.len(), 4_000_000 + marker.len());
+        assert!(String::from_utf8_lossy(&raw).contains("bytes omitted here"));
+    }
+
+    #[tokio::test]
+    async fn normal_bash_writes_its_output_file_and_suffix() {
+        let root = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let mut tools =
+            ToolRegistry::new(root.path(), Policy::WorkspaceWrite).with_session(session.path());
+        tools.set_turn(2);
+        let out = tools
+            .call("bash", json!({"command": "printf 'hi\\n'"}))
+            .await;
+        assert!(out.content.starts_with("hi\n"), "{:?}", out.content);
+        assert!(out.content.ends_with("s]"), "{:?}", out.content);
+        assert!(out.content.contains("[exit 0,"), "{:?}", out.content);
+        assert!(session.path().join("log/outputs/t002_c1.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn normal_bash_validates_timeout() {
+        let root = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let mut tools =
+            ToolRegistry::new(root.path(), Policy::WorkspaceWrite).with_session(session.path());
+        let out = tools
+            .call("bash", json!({"command": "true", "timeout_s": 0}))
+            .await;
+        assert_eq!(
+            out.content,
+            "bash: timeout_s must be between 1 and 86400 seconds, got 0; the command was not run"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn oneshot_bash_returns_raw_output_and_code() {
+        let root = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let mut tools =
+            ToolRegistry::new(root.path(), Policy::WorkspaceWrite).with_session(session.path());
+        let out = tools.oneshot_bash(&json!("printf 'hi\\n'; exit 3")).await;
+        assert_eq!(out.returncode, 3);
+        assert_eq!(out.output, "hi\n");
+        assert!(out.exception_info.is_empty());
     }
 
     #[cfg(windows)]
@@ -1353,29 +1602,5 @@ mod tests {
             Path::new(r"\\?\C:\Work\Repo"),
             Path::new(r"c:/work/repo/")
         ));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn embedded_newlines_in_a_windows_script_become_crlf() {
-        let root = tempfile::tempdir().unwrap();
-        let mut capture = Capture::new(root.path()).unwrap();
-        let script = capture.write_script("echo one\necho two").unwrap();
-        let written = std::fs::read_to_string(script).unwrap();
-        assert!(written.contains("echo one\r\necho two\r\n"), "{written:?}");
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn a_unix_capture_does_not_live_in_the_workspace() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join(".pearl-out")).unwrap();
-        let capture = Capture::new(root.path()).unwrap();
-        assert!(
-            !capture.path().starts_with(root.path()),
-            "the capture landed in the worktree: {}",
-            capture.path().display()
-        );
-        assert!(capture.path().is_file());
     }
 }

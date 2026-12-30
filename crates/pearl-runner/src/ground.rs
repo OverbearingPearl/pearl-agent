@@ -1,74 +1,37 @@
 //! ground --- the runtime statement a task starts with.
 //!
-//! It describes the loop, the workspace and the shape of the answer -- the
-//! plan block [124] asked for and the move block a surface key can press --
-//! and says nothing about how to read or how to work. The model decides; the
-//! bytes stay stable for the life of the log so the system prefix can be
-//! cached.
+//! The normal row currently speaks FreeHand's words verbatim; that provenance
+//! is a snapshot, not a contract, and can drift as Pearl's normal row evolves.
+//! Project conventions and the names of skills on offer are appended only when
+//! the tree carries them.
 
+use pearl_provider::Dialect;
 use pearl_sandbox::{Network, Policy};
 use std::path::Path;
 
-/// The words a task is born with.
-pub fn words(root: &Path, policy: Policy, network: Network) -> String {
-    let allows = match policy {
-        Policy::Full => String::from("This launch may write anywhere."),
-        Policy::ScratchOnly => {
-            String::from("This line may write only in its own scratch directory.")
-        }
-        Policy::ReadOnly => {
-            String::from("This launch does not write files: treat everything as read-only.")
-        }
-        Policy::WorkspaceWrite => format!(
-            "Writes land under {} and nowhere else; the operating system refuses the rest.",
-            pearl_core::paths::display_path(root)
-        ),
-    };
-    let reach = if network == Network::Any {
-        " This launch may reach the network."
+/// The normal-row prompt, currently copied verbatim from FreeHand's
+/// `prompt.md`. `{transcript_path}` and `{image_part}` are the two placeholders
+/// filled for the session and the endpoint's image spelling.
+const NORMAL_PROMPT: &str = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\nTool: bash.\n\nYour editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view an image, add it as {image_part} to {transcript_path}; you will see it on the next turn.\n\nAfter each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
+
+/// The normal row's system statement, with its two placeholders filled.
+pub fn words_for(root: &Path, transcript: &Path, dialect: Dialect) -> String {
+    let image_part = if dialect == Dialect::Anthropic {
+        "an image block"
     } else {
-        ""
+        "an image_url part"
     };
-    let body = concat!(
-        "You are a coding agent in a minimal loop: you call tools, get results, and answer. ",
-        "Your workspace is {root}. {allows}{reach} Commands run there. Act without asking ",
-        "permission; be efficient and accurate. Once you know the file a change belongs to, ",
-        "make the first edit before surveying further; do not re-walk a tree the row already ",
-        "described. An outside path is refused, so report changes ",
-        "needed there. Follow the AGENTS.md instructions carried with this work, and call ",
-        "`skill` for the full words of a skill listed below. Batch independent calls in one ",
-        "message. While you iterate, verify with the narrowest check that covers the change; ",
-        "run the full suite once before you hand the row back, reuse a suite that was green ",
-        "until another file it covers changes, and skip a test run for a change that only ",
-        "touches docs or a dependency lock. A folded result keeps `[seq N]`; call `read ",
-        "{\"seq\": N}` to get the whole ",
-        "output back instead of running the command again.\n\n",
-        "This row works in the git worktree named by `cwd` in the harness status line, not the ",
-        "launch directory. A row cannot write into another repository: when its task names work ",
-        "on another line, the runner may move it there or split it across lines, and only a ",
-        "workline is never a dispatch target. Commit with the commit tool, not `git commit`, ",
-        "passing the ",
-        "message, so the work is counted and merged back; the tool also finishes a resolved ",
-        "merge or rebase. A \u{1f4ce} line names an attached image: use `look`, or ",
-        "`request_image` when none is attached. Never capture the screen; surface reads ",
-        "PEARL's own frame.\n\n",
-        "Early on, include one ```plan block: rounds: N, tokens: N, minutes: N.\n\n",
-        "Write a reply that calls no tool; that reply is what the human reads, and it speaks the ",
-        "language the human wrote in, while code, paths, tool arguments and the words a reader ",
-        "matches stay as they are. Keep that reply to a few sentences: say what is now true, what is ",
-        "still open when the work remains, and what the human does next. A row cut ",
-        "off by its round limit is continued on the same line by the runner by ",
-        "itself: do not name a next move or ask to be continued. The rounds are on the ",
-        "surface; do not retell them."
-    );
-    format!(
-        "{}{}{}",
-        body.replace("{root}", &pearl_core::paths::display_path(root))
-            .replace("{allows}", &allows)
-            .replace("{reach}", reach),
-        instructions(root),
-        skills(root)
-    )
+    let transcript = transcript.display().to_string();
+    let prompt = NORMAL_PROMPT
+        .replace("{transcript_path}", &transcript)
+        .replace("{image_part}", image_part);
+    format!("{prompt}{}{}", instructions(root), skills(root))
+}
+
+/// The words a task is born with, on the normal harness. Kept as a small
+/// three-argument wrapper for callers that have no settings handle yet.
+pub fn words(root: &Path, _policy: Policy, _network: Network) -> String {
+    words_for(root, &root.join("transcript.json"), Dialect::OpenAi)
 }
 
 /// What the tree says about how its work is to be done: the user-level

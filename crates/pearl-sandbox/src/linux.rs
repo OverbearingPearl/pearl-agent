@@ -202,6 +202,8 @@ pub fn spawn_confined(
     network: Network,
     root: &str,
     scratch: Option<&std::path::Path>,
+    env: &[(&str, &str)],
+    new_session: bool,
     sink: super::Sink<'_>,
 ) -> io::Result<Child> {
     let root = root.to_string();
@@ -210,6 +212,12 @@ pub fn spawn_confined(
     let mut command = std::process::Command::new(program);
     command.args(args).current_dir(&root);
     command.env(crate::CONFINED_ENV, "1");
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    if new_session {
+        command.process_group(0);
+    }
     super::stdio(&mut command, sink)?;
     let mut ruleset = ChildRuleset(Some(ruleset));
     unsafe {

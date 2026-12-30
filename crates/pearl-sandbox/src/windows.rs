@@ -254,7 +254,7 @@ fn dir_children(dir: &str) -> Vec<String> {
 /// already inside a boundary (ADR 128). Windows wants the block sorted by name
 /// ignoring case and terminated by an extra NUL, and UTF-16 needs the
 /// `CREATE_UNICODE_ENVIRONMENT` flag on the spawn.
-fn environment_block() -> Vec<u16> {
+fn environment_block(extra: &[(&str, &str)]) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
     let mut vars: Vec<(Vec<u16>, Vec<u16>)> = std::env::vars_os()
@@ -270,9 +270,14 @@ fn environment_block() -> Vec<u16> {
             )
         })
         .collect();
+    for (key, value) in extra {
+        vars.retain(|(name, _)| !String::from_utf16_lossy(name).eq_ignore_ascii_case(key));
+        vars.push((key.encode_utf16().collect(), value.encode_utf16().collect()));
+    }
     // The mark is a variable like any other, so it has to be sorted with the
     // rest: Windows documents the whole block as sorted by name ignoring case,
-    // and appending it after the sort breaks that promise.
+    // and appending it after the sort breaks that promise. It is pushed last
+    // so a caller cannot replace it through the extra list.
     vars.push((
         crate::CONFINED_ENV.encode_utf16().collect(),
         "1".encode_utf16().collect(),
@@ -309,10 +314,12 @@ pub fn spawn_confined(
     network: Network,
     root: &str,
     scratch: Option<&std::path::Path>,
+    env: &[(&str, &str)],
     sink: super::Sink<'_>,
 ) -> io::Result<WinChild> {
     let capture = match sink {
         super::Sink::File(path) => Some(std::fs::File::create(path)?),
+        super::Sink::Append(path) => Some(std::fs::OpenOptions::new().append(true).open(path)?),
         _ => None,
     };
     // The child is never handed the parent's terminal. Every child gets a
@@ -445,7 +452,7 @@ pub fn spawn_confined(
 
         let mut command_line = wide(&build_command_line(program, args));
         let cwd = wide(root);
-        let environment = environment_block();
+        let environment = environment_block(env);
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         let ok = CreateProcessW(
             std::ptr::null(),
@@ -836,7 +843,7 @@ mod tests {
 
     #[test]
     fn given_a_confined_environment_when_it_is_built_then_the_block_is_sorted() {
-        let block = environment_block();
+        let block = environment_block(&[]);
         assert!(block.ends_with(&[0u16, 0u16]));
         let body = &block[..block.len() - 2];
         let mut names: Vec<Vec<u16>> = Vec::new();

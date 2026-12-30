@@ -1992,6 +1992,7 @@ name = "pearl-sandbox"
 version = "0.18.4"
 dependencies = [
  "landlock",
+ "libc",
  "pearl-core",
  "rstest",
  "tempfile",

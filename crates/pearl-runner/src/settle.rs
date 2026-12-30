@@ -63,7 +63,7 @@ impl<P: Provider + Sync> Runner<P> {
                 .tools
                 .as_ref()
                 .and_then(|t| t.cached_gitlinks(&root))
-                .unwrap_or_else(|| std::sync::Arc::new(pearl_git::worktree::gitlink_paths(&root)));
+                .unwrap_or_else(|| std::sync::Arc::new(pearl_git::submodule::gitlink_paths(&root)));
             for link in links.iter() {
                 if changed
                     .iter()
@@ -77,8 +77,8 @@ impl<P: Provider + Sync> Runner<P> {
                     );
                 }
             }
-            let _ = self.queue.changed_to(id, changed.clone());
         }
+        let _ = self.queue.changed_to(id, changed.clone());
         let merging = pearl_git::worktree::in_merge(&root);
         if merging {
             let conflicts = pearl_git::worktree::conflict_paths(&root);
@@ -151,10 +151,8 @@ impl<P: Provider + Sync> Runner<P> {
                 self.queue.uncommitted_to(id, dirty.clone())?;
                 // A line with no next row queued still lands its work: the
                 // commit row is opened here rather than left to whichever row
-                // is chosen next (ADR 196). A row cut off at its round ceiling
-                // already queued its continuation and the rest of its work is
-                // in that continuation's hands (ADR 207); a commit, resolve or
-                // oneshot row opens none.
+                // is chosen next (ADR 196). A commit, resolve or oneshot row
+                // opens none.
                 let node = self.queue.get(id);
                 let handoff = node.as_ref().is_some_and(|n| {
                     n.commit_of.is_some() || n.commit_only || n.resolve || n.oneshot.is_some()
@@ -319,21 +317,6 @@ impl<P: Provider + Sync> Runner<P> {
         );
     }
 
-    pub(crate) fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let changed = self
-            .tools
-            .as_ref()
-            .map(|tools| tools.paths_of(&id.to_string()))
-            .unwrap_or_default();
-        self.queue.changed_to(id, changed)?;
-        let commits = self
-            .tools
-            .as_ref()
-            .and_then(|t| t.commits_of(&id.to_string()));
-        self.queue.commits_to(id, commits)?;
-        Ok(())
-    }
-
     /// A row that has answered is a question and an answer to whoever reads
     /// the conversation next; the rounds between them were the working, and
     /// they say how the answer was reached. Nothing asks again once it has
@@ -397,40 +380,5 @@ impl<P: Provider + Sync> Runner<P> {
             self.billed += 1;
         }
         Ok(())
-    }
-
-    /// The contract a row gets when it works in a different tree from the one
-    /// the launch ground described. The launch walk stops at a nested checkout,
-    /// so a submodule row's AGENTS.md is not in System; a worktree row's words
-    /// are the same as the launch tree's and must not be paid for twice.
-    pub(crate) fn row_contract(&mut self, row_root: &Path) -> String {
-        let Some(launch) = self.root.clone() else {
-            return String::new();
-        };
-        if row_root == launch.as_path() {
-            return String::new();
-        }
-        if self.launch_tree.is_none() {
-            self.launch_tree = Some(pearl_instructions::block_for(None, &launch));
-            self.launch_skills = Some(pearl_skills::names_block_for(None, &launch));
-        }
-        let launch_tree = self.launch_tree.as_deref().unwrap_or("");
-        let launch_skills = self.launch_skills.as_deref().unwrap_or("");
-        let tree = pearl_instructions::block_for(None, row_root);
-        let skills = pearl_skills::names_block_for(None, row_root);
-        if tree == launch_tree && skills == launch_skills {
-            return String::new();
-        }
-        let mut note = format!(
-            "This row works in {}, a different tree from the launch root. The words below are this tree's own and are part of the task.",
-            pearl_core::paths::display_path(row_root)
-        );
-        if tree != launch_tree {
-            note.push_str(&tree);
-        }
-        if skills != launch_skills {
-            note.push_str(&skills);
-        }
-        note
     }
 }

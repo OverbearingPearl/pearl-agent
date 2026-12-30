@@ -2,10 +2,9 @@
 //!
 //! A round sends the history as wire messages: one per entry the endpoint can
 //! answer, with the tool rounds put in the order the endpoint expects. The same
-//! pass folds a settled row down to the handover line it left, so a line pays
+//! pass collapses a settled row to the handover line it left, so a line pays
 //! two messages per row rather than thirty rounds.
 
-use pearl_context::truncate_output;
 use pearl_core::{NodeId, Queue};
 use pearl_log::{Entry, Role as EntryRole};
 use pearl_provider::ImagePart;
@@ -61,13 +60,17 @@ pub(crate) fn collapsed(view: Vec<Entry>, handovers: &HashMap<String, String>) -
                 let request = cells[request].take().expect("request present");
                 let answer = cells[answer].take().expect("answer present");
                 out.push(request);
-                out.push(Entry::new(answer_seq, EntryRole::Fold, handover.clone()));
+                out.push(Entry::new(
+                    answer_seq,
+                    EntryRole::Handover,
+                    handover.clone(),
+                ));
                 out.push(answer);
             }
             _ => {
                 let seq = run[0].seq;
                 out.push(run.into_iter().next().expect("run is not empty"));
-                out.push(Entry::new(seq, EntryRole::Fold, handover.clone()));
+                out.push(Entry::new(seq, EntryRole::Handover, handover.clone()));
             }
         }
     }
@@ -314,7 +317,9 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
                         ));
                     }
                 } else {
-                    messages.push(ChatMessage::assistant_calls(calls));
+                    let mut assistant = ChatMessage::assistant_calls(calls);
+                    assistant.content = entry.content.clone();
+                    messages.push(assistant);
                 }
             }
             None => {
@@ -371,7 +376,9 @@ pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
                         messages.push(ChatMessage::new(provider_role(entry.role), entry.content));
                     }
                 } else {
-                    messages.push(ChatMessage::assistant_calls(calls));
+                    let mut assistant = ChatMessage::assistant_calls(calls);
+                    assistant.content = entry.content;
+                    messages.push(assistant);
                 }
             }
             None => {
@@ -412,8 +419,7 @@ fn tool_message(entry: &Entry, call: String) -> ChatMessage {
     } else {
         wire_images(entry)
     };
-    ChatMessage::tool_result(call, with_missing(truncate_output(&entry.content), missing))
-        .with_images(parts)
+    ChatMessage::tool_result(call, with_missing(entry.content.clone(), missing)).with_images(parts)
 }
 
 fn provider_role(role: EntryRole) -> Role {
@@ -425,7 +431,7 @@ fn provider_role(role: EntryRole) -> Role {
         EntryRole::Reasoning => Role::Assistant,
         EntryRole::Tool => Role::Tool,
         EntryRole::Launch => Role::System,
-        EntryRole::Fold => Role::User,
+        EntryRole::Handover => Role::User,
         EntryRole::Queue | EntryRole::Bill | EntryRole::Usage => Role::System,
     }
 }

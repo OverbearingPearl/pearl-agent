@@ -132,9 +132,23 @@ impl ConfinedChild {
     }
 
     /// Kill the process and, where the OS supports it, its tree.
+    ///
+    /// A shell started in its own process group is killed by signalling the
+    /// group, so background children do not outlive a timeout. If the child
+    /// was not a group leader (the signal finds no such group), the direct
+    /// child is killed instead.
     pub fn kill(&mut self) -> io::Result<()> {
         match self {
-            Self::Std(c) => c.kill(),
+            Self::Std(c) => {
+                #[cfg(unix)]
+                {
+                    let group = -(c.id() as i32);
+                    if unsafe { libc::kill(group, libc::SIGKILL) } == 0 {
+                        return Ok(());
+                    }
+                }
+                c.kill()
+            }
             #[cfg(target_os = "windows")]
             Self::Win(c) => c.kill(),
         }
@@ -181,6 +195,10 @@ pub enum Sink<'a> {
     /// a command the shell cannot read has its complaint land there too,
     /// instead of on the frame.
     File(&'a Path),
+    /// A file the caller has already written to and wants the child's output
+    /// appended to. The command line is written before the spawn so the first
+    /// thing in the file is the command, exactly as if a terminal echoed it.
+    Append(&'a Path),
     /// Nothing: the caller wants the exit code and no words.
     None,
 }
@@ -195,6 +213,11 @@ fn stdio(cmd: &mut std::process::Command, sink: Sink<'_>) -> io::Result<()> {
         }
         Sink::File(path) => {
             let said = std::fs::File::create(path)?;
+            let complained = said.try_clone()?;
+            cmd.stdout(said).stderr(complained);
+        }
+        Sink::Append(path) => {
+            let said = std::fs::OpenOptions::new().append(true).open(path)?;
             let complained = said.try_clone()?;
             cmd.stdout(said).stderr(complained);
         }
@@ -236,6 +259,16 @@ pub fn already_confined() -> bool {
     std::env::var_os(CONFINED_ENV).is_some_and(|v| !v.is_empty())
 }
 
+/// Extra choices for a confined spawn: a private scratch root, environment
+/// overrides applied after the confinement mark, and whether Unix should put
+/// the child in its own process group so a timeout can kill its whole tree.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SpawnOptions<'a> {
+    pub scratch: Option<&'a Path>,
+    pub env: &'a [(&'a str, &'a str)],
+    pub new_session: bool,
+}
+
 /// Spawn `program` under `policy`, confined to writes under `root` where the
 /// policy allows them and to `network` for anything it opens. Returns the
 /// running child the caller can wait on.
@@ -261,10 +294,48 @@ pub fn spawn_with_scratch(
     scratch: Option<&Path>,
     sink: Sink<'_>,
 ) -> io::Result<ConfinedChild> {
+    spawn_with_options(
+        program,
+        args,
+        policy,
+        network,
+        root,
+        SpawnOptions {
+            scratch,
+            env: &[],
+            new_session: false,
+        },
+        sink,
+    )
+}
+
+/// Spawn `program` under `policy` with explicit spawn options. Environment
+/// overrides are applied after the confinement mark, so a caller can replace
+/// or add variables without losing the mark.
+pub fn spawn_with_options(
+    program: &str,
+    args: &[String],
+    policy: Policy,
+    network: Network,
+    root: &str,
+    options: SpawnOptions<'_>,
+    sink: Sink<'_>,
+) -> io::Result<ConfinedChild> {
+    let apply = |cmd: &mut std::process::Command| {
+        for (key, value) in options.env {
+            cmd.env(key, value);
+        }
+        #[cfg(unix)]
+        if options.new_session {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+    };
     if policy == Policy::Full || already_confined() {
         let mut cmd = std::process::Command::new(program);
         cmd.args(args).current_dir(root);
         cmd.env(CONFINED_ENV, "1");
+        apply(&mut cmd);
         stdio(&mut cmd, sink)?;
         quiet(&mut cmd);
         return cmd.spawn().map(ConfinedChild::Std);
@@ -272,7 +343,7 @@ pub fn spawn_with_scratch(
     #[cfg(target_os = "macos")]
     {
         let resolved = paths::real(Path::new(root));
-        let profile = seatbelt_profile_with_scratch(policy, network, &resolved, scratch);
+        let profile = seatbelt_profile_with_scratch(policy, network, &resolved, options.scratch);
         let mut cmd = std::process::Command::new("sandbox-exec");
         cmd.arg("-p")
             .arg(profile)
@@ -280,28 +351,52 @@ pub fn spawn_with_scratch(
             .args(args)
             .current_dir(&resolved)
             .env(CONFINED_ENV, "1");
+        apply(&mut cmd);
         stdio(&mut cmd, sink)?;
         return cmd.spawn().map(ConfinedChild::Std);
     }
     #[cfg(target_os = "windows")]
     {
-        if let Sink::File(path) = sink {
-            let _ = std::fs::File::create(path);
+        if let Sink::File(path) | Sink::Append(path) = sink {
+            if matches!(sink, Sink::File(_)) {
+                let _ = std::fs::File::create(path);
+            }
             let _ = windows::permit_report(root, &[path]);
         }
-        return windows::spawn_confined(program, args, policy, network, root, scratch, sink)
-            .map(ConfinedChild::Win);
+        return windows::spawn_confined(
+            program,
+            args,
+            policy,
+            network,
+            root,
+            options.scratch,
+            options.env,
+            sink,
+        )
+        .map(ConfinedChild::Win);
     }
     #[cfg(target_os = "linux")]
     {
-        return linux::spawn_confined(program, args, policy, network, root, scratch, sink)
-            .map(ConfinedChild::Std);
+        return linux::spawn_confined(
+            program,
+            args,
+            policy,
+            network,
+            root,
+            options.scratch,
+            options.env,
+            options.new_session,
+            sink,
+        )
+        .map(ConfinedChild::Std);
     }
     #[allow(unreachable_code)]
     {
         let _ = (policy, root);
         let mut cmd = std::process::Command::new(program);
         cmd.args(args).current_dir(root);
+        cmd.env(CONFINED_ENV, "1");
+        apply(&mut cmd);
         stdio(&mut cmd, sink)?;
         cmd.spawn().map(ConfinedChild::Std)
     }

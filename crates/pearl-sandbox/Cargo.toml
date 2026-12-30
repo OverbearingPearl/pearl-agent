@@ -14,6 +14,9 @@ categories = ["development-tools"]
 [dependencies]
 pearl-core.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",

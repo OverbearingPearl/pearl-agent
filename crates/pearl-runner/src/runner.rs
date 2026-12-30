@@ -9,22 +9,13 @@
 //! is revertible from the log. The model is chosen per request; the queue is
 //! the subject the loop serves.
 
-use crate::facts;
-use crate::reads::{
-    read_path_key, sed_range_nudge, shell_output_lines, shell_read_spec, shell_reads_only,
-};
-use crate::replay::{
-    collapsed, image_parts, look_image, normalize_tool_pairs, request_images, with_missing,
-};
+use crate::replay::{collapsed, image_parts, with_missing};
 pub use crate::replay::{replay, replay_owned};
 use crate::tools::ToolRegistry;
-use pearl_context::fold::{Fold, RESULT_STEP, fold_results_at};
-use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
+use pearl_context::{CacheWatch, ContextBudget, Meter};
 use pearl_core::{Event, Line, NodeId, NodeState, Queue, Scheduler};
 use pearl_gauge::Gauge;
-use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
-#[cfg(test)]
-use pearl_provider::ToolCall;
+use pearl_log::{Role as EntryRole, Store, StoreError};
 use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
 };
@@ -33,7 +24,6 @@ use pearl_sandbox::{Network, Policy};
 use pearl_settings::Settings;
 use pearl_tools::Scope;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -61,15 +51,6 @@ const SKILL: &str = "skill";
 /// was running. A line can empty without a row settling (the human withdraws
 /// or cancels its last row, or its branch is merged outside the runner), so
 /// the launch looks again instead of waiting for the next start.
-
-fn wants_ask(c: &pearl_provider::Completion) -> bool {
-    c.tool_calls.iter().any(|t| {
-        t.function.name == ASK
-            || t.function.name == REQUEST_IMAGE
-            || t.function.name == SURFACE
-            || t.function.name == SKILL
-    })
-}
 
 /// An amount in billionths of `unit`, spelled the way the surface spells
 /// money. No currency is converted: the unit is the one the human set the
@@ -110,37 +91,17 @@ fn stamped_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// How long one shell command may run. This is the one bound left, and it is
-/// not about the run: a command that never ends holds a round open forever, and
-/// the answer to that is a clock on the command, not a wall on the work.
-const COMMAND_LIMIT: u64 = 600;
 /// How long one model request may wait before it is abandoned as a transport
 /// failure. Without a bound a stalled socket holds a row open forever.
 const REQUEST_TIMEOUT_SECS: u64 = 300;
-/// Waits between transient provider failures. A lost packet should cost a
-/// pause, not the whole conversation.
-const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
-/// A row is warned to conclude at the soft limit and forced to answer at the
-/// hard limit. The bounds are safety nets, not a workflow: a healthy task
-/// should settle well before them. Both flows share them: aggressive gets its
-/// reach from the ceiling continuation and the chain budget, not from a
-/// longer row (ADR 209).
-const ROUND_SOFT: usize = 8;
-const ROUND_HARD: usize = 16;
-/// How many rows of one chain may leave no work behind -- no commit and no
-/// changed path -- before the chain stops opening rows. Progress is the gate
-/// a continuation passes, not a round total: a chain that keeps its hands on
-/// the tree runs on like a yolo loop, and a row that spends its rounds reading
-/// and changing nothing is work the model found for itself, so the chain ends
-/// there instead of spending another row on it.
-const CHAIN_STALLED: usize = 2;
-/// The most rows one chain may open whatever it leaves behind: the last fuse
-/// behind the stall rule and the token cap, so no run is unbounded.
-const CHAIN_ROWS: usize = 4;
-/// Uplink tokens one chain may spend before it stops opening rows. A 16-round
-/// row pays about 30k uplink tokens a round -- 480k a row -- so 4M is about
-/// eight rows of real work; the cap catches a fat row sooner.
-const CHAIN_UP: u64 = 4_000_000;
+/// Waits between transient provider failures. The current normal-row first
+/// retry is 200ms
+/// and doubles on each attempt.
+const RETRY_DELAYS_MS: [u64; 4] = [200, 400, 800, 1_600];
+/// The normal row retries an empty response after this pause, at most twice.
+pub(crate) const EMPTY_REPLY_DELAY_MS: u64 = 200;
+/// The normal row's current `max_turns` safety cap, not a workflow.
+pub(crate) const MAX_NORMAL_TURNS: usize = 1_000;
 /// The rung a commit row runs at, whatever the launch set: the model has one
 /// tool call to make and nothing to reason about, and at `high` every round
 /// of a hand-off row spent around seven hundred thinking tokens working out
@@ -171,35 +132,6 @@ fn commit_row_effort(asked: Option<pearl_settings::Effort>) -> Option<pearl_sett
     }
 }
 
-/// A row PEARL opened only to commit another row's uncommitted paths runs
-/// under this short budget instead of a row's own. It has one tool call to
-/// make and nothing to change, and the full budget turned every commit row
-/// into a fresh ten-round orientation over work it did not do.
-const COMMIT_SOFT: usize = 2;
-const COMMIT_HARD: usize = 4;
-
-/// The (soft, hard) round ceilings one row runs under: a oneshot row's own
-/// typed ceiling (no soft nudge, no hard limit unless the human typed one), a
-/// commit row's short hand, or the one budget every ordinary row shares in
-/// either flow (ADR 209). Aggressive differs by continuing a cut-off row and
-/// answering its own questions, not by a longer row.
-fn round_budget(oneshot: Option<Option<usize>>, commit_row: bool) -> (usize, usize) {
-    if let Some(rounds) = oneshot {
-        return (usize::MAX, rounds.unwrap_or(usize::MAX));
-    }
-    if commit_row {
-        return (COMMIT_SOFT, COMMIT_HARD);
-    }
-    (ROUND_SOFT, ROUND_HARD)
-}
-/// How many sandbox refusals one row may collect before the loop warns the
-/// model and fences the direction. A model that keeps probing past the
-/// boundary is paying for the same dead end every round and, in aggressive
-/// flow, would open a row for the next probe as well. At this count the
-/// row gets one harness message to abandon the direction or work inside the
-/// boundary; a further refusal ends the row, and no continuation row opens.
-const SANDBOX_REFUSAL_LIMIT: usize = 3;
-
 /// How many resolve or commit rows a merge back into the current branch gets
 /// before Pearl aborts it and leaves the checkout clean for the human.
 const MERGE_ATTEMPTS: u32 = 3;
@@ -229,7 +161,7 @@ impl From<pearl_core::QueueError> for RunnerError {
 /// delta, then producing the rest. Both readings stay `None` for a wire that
 /// answered whole with no delta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StreamTiming {
+pub(crate) struct StreamTiming {
     ttft_ms: u64,
     gen_ms: u64,
 }
@@ -239,8 +171,8 @@ pub struct Runner<P: Provider> {
     pub queue: Queue,
     provider: P,
     pub(crate) store: Store,
-    settings: Settings,
-    gauge: Gauge,
+    pub(crate) settings: Settings,
+    pub(crate) gauge: Gauge,
     pub(crate) tools: Option<ToolRegistry>,
     /// The workspace root the launch was given, before any topic worktree
     /// points its registry somewhere else.
@@ -254,81 +186,43 @@ pub struct Runner<P: Provider> {
     /// Where this launch's shell may reach. Read when the hands are given,
     /// so a `with_net` after `with_tools` still reaches them.
     net: Network,
-    meter: Meter,
-    /// The topic whose conversation is being written: the task in flight
+    pub(crate) meter: Meter,
+    /// The line whose conversation is being written: the task in flight
     /// belongs to it, and every round it asks for is stamped with it.
-    topic: Option<String>,
-    /// The task in flight. The digest leaves it and its parts out: a task is
-    /// not told what it is about to do.
-    task: Option<NodeId>,
+    pub(crate) topic: Option<String>,
+    /// The task in flight.
+    pub(crate) task: Option<NodeId>,
     /// The commit the row in flight's line stood on when the row began. What
     /// the branch gained by the row's end is the row's commits, whether they
-    /// were made through the commit tool or in a shell.
+    /// were made through a tool or in a shell.
     pub(crate) row_head: Option<String>,
-    /// The request of the task in flight: the task, its sequence in the log,
-    /// and the words the human used. The kept tail of a fold is rounds of
-    /// answers, so a summary can stand in for the question too -- and a model
-    /// shown the answers without it reads the queue digest as the ask. The
-    /// wire view puts this message back when the fold took it.
-    request: Option<(NodeId, u64, String)>,
     /// How many of the task's rounds the log has been told about. A round's
     /// bill is final only once its tools have run, so it is written after the
     /// round rather than inside it.
     pub(crate) billed: usize,
-    /// What the view weighed when that request went out, in the meter's own
-    /// scale. The bill is a floor for the next round's decision only together
-    /// with the reading it was taken against: the view has grown since, and
-    /// the growth is the part the endpoint has not seen yet.
-    read_view: u32,
-    /// The smallest conversation the endpoint has refused for being too long,
-    /// in the meter's scale. `None` until one is refused.
-    ///
-    /// The window is the human's to set, and a number set too large is not a
-    /// preference the loop can honour: it is a request that comes back refused,
-    /// after the whole prompt has been paid for and none of it answered. The
-    /// refusal is the only trustworthy reading of the endpoint's real window,
-    /// so it is kept and the fold point is drawn under it.
-    ceiling: Option<u32>,
-    /// How many whole windows each row has been told it paid. The notice is
-    /// a fact about the row's spend, said once per window rather than once
-    /// per round, so a long row carries the fact without burying its report.
+    /// How many whole windows each row has been told it paid.
     pub(crate) spend_told: std::collections::HashMap<NodeId, u32>,
     /// Each row's cache watch: the last cached share and whether the fall
     /// was already named. The rule itself lives in `pearl_context`.
     pub(crate) cache: std::collections::HashMap<NodeId, CacheWatch>,
-    /// The question the row in flight is waiting on, while it waits. The human
-    /// answers with a number or a name, and a fold can take the round that
-    /// offered the list the number counts: on the log this was read from, a row
-    /// spent fifty rounds re-deriving which codepoint "17" meant while its own
-    /// summary said the list was gone. So the turn the human answers in carries
-    /// the question with it -- the human's turn outlives the fold, the
-    /// question is what makes it an answer.
+    /// The question the row in flight is waiting on, while it waits.
     asking: Option<String>,
-    /// Pictures already put into this row's conversation. They stay on the
-    /// row as marks the human can see; only the first human turn after one is
-    /// attached carries the pixels, or the next ten rounds pay to see the
-    /// same screenshot again.
+    /// Pictures already put into this row's conversation.
     pub(crate) images_logged:
         std::collections::HashMap<NodeId, std::collections::HashSet<(String, u128)>>,
-    /// How many older outputs the previous request folded; a new fold is
-    /// named once in the report rather than every round.
-    last_fold: usize,
-    /// The prediction for the request in flight, written onto its bill.
-    pending_estimate: Option<pearl_cost::Estimate>,
-    /// What the launch root says in the System ground, read once, so a row in
-    /// another tree only adds what that tree says beyond it.
-    pub(crate) launch_tree: Option<String>,
-    pub(crate) launch_skills: Option<String>,
     /// Serializes worktree releases across the forked runners and the serving
     /// sweeper, so two hands never ask git to remove the same worktree at once.
     pub(crate) releases: Arc<std::sync::Mutex<()>>,
     /// The readings of the oneshot row in flight, when the human asked for one.
-    /// While it is set the row's own model, effort, window, ttl and ceilings
-    /// replace the status bar's, and the row opens no lines of its own.
     pub(crate) row_oneshot: Option<pearl_core::node::Oneshot>,
     /// The price snapshot loaded for a oneshot spend ceiling, read at most once
     /// per row. `None` means not tried yet; an empty list means no snapshot.
     price_cards: Option<Vec<pearl_price::Card>>,
+    /// A real window learned from an endpoint's context-overflow refusal for
+    /// the row in flight. It only lowers the table's answer, never raises it.
+    pub(crate) learned_window: Option<u32>,
+    /// The transcript file for the row in flight, when one is being kept.
+    pub(crate) transcript: Option<PathBuf>,
 }
 
 /// What one call to `step_task` did.
@@ -356,21 +250,16 @@ impl<P: Provider + Sync> Runner<P> {
             topic: None,
             task: None,
             row_head: None,
-            request: None,
             billed: 0,
-            read_view: 0,
-            ceiling: None,
             spend_told: std::collections::HashMap::new(),
             cache: std::collections::HashMap::new(),
             asking: None,
             images_logged: std::collections::HashMap::new(),
-            last_fold: 0,
-            pending_estimate: None,
-            launch_tree: None,
-            launch_skills: None,
             releases: Arc::new(std::sync::Mutex::new(())),
             row_oneshot: None,
             price_cards: None,
+            learned_window: None,
+            transcript: None,
             meter: Meter::new(),
         }
     }
@@ -447,8 +336,7 @@ impl<P: Provider + Sync> Runner<P> {
                     .runtime_paths()
                     .into_iter()
                     .chain([self.round_failure_log()]),
-            )
-            .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
+            );
         self.tools = Some(tools);
         self
     }
@@ -456,7 +344,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// Keep the thinking beside the answer: the whole trail in the log for the
     /// record, its first line on the node for the screen. Neither is sent back
     /// to the endpoint.
-    fn keep_thinking(
+    pub(crate) fn keep_thinking(
         &mut self,
         id: NodeId,
         done: &pearl_provider::Completion,
@@ -522,309 +410,67 @@ impl<P: Provider + Sync> Runner<P> {
         &self.provider
     }
 
-    /// The conversation this task will carry, as the request will carry it:
-    /// the rows at or above it on its own line, except what a summary already
-    /// stands in for and except the rounds a settled row left a line for.
-    ///
-    /// A row written below it is a plan the human has not asked about, and a
-    /// row on another line is another conversation. The rows above it are its
-    /// history, and what it pays for them is the handover each left, not the
-    /// rounds that handover stands in for -- so this is also the view the room
-    /// is measured on. A room measured on the rounds would price a request
-    /// that is not being sent, and tell the row to fold a conversation it is
-    /// not carrying.
-    fn view_for_request(&self) -> Result<Vec<pearl_log::Entry>, StoreError> {
-        let (view, said) = self.scoped_view(None)?;
-        Ok(self.assemble_view(view, said))
+    /// The live surface reader, when a surface is attached.
+    pub(crate) fn surface_read(&self) -> Option<&SurfaceRead> {
+        self.surface.as_ref()
     }
 
-    /// The view the next request would carry if `page` were appended, without
-    /// writing it. Used by `take_page` to weigh a fold on the same terms the
-    /// wire will see.
-    fn view_after_fold(
-        &self,
-        page: &pearl_log::Entry,
-    ) -> Result<Vec<pearl_log::Entry>, StoreError> {
-        let (view, said) = self.scoped_view(Some(page))?;
-        Ok(self.assemble_view(view, said))
-    }
-
-    fn scoped_view(
-        &self,
-        extra: Option<&pearl_log::Entry>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>), StoreError> {
+    /// The conversation this task starts from: the rows at or above it on its
+    /// line, replayed with settled rows collapsed to their handovers. The
+    /// editable transcript begins here; from the first call on, the file is
+    /// what the model sees, not a fresh projection of the log.
+    pub(crate) fn seed_messages(&self, id: NodeId) -> Result<Vec<ChatMessage>, StoreError> {
         let owners = self.queue.owners();
-        let allowed = self.task.map(|id| self.queue.context_tasks(id));
-        match extra {
-            Some(page) => self.store.read_view_scoped_spared_after_fold(
-                self.topic.as_deref(),
-                &owners,
-                allowed.as_ref(),
-                page,
-            ),
-            None => {
-                self.store
-                    .read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())
-            }
-        }
-    }
-
-    /// Put a settled row's handovers and the row's own request back into the
-    /// log's projection: the part of the request that does not come from the
-    /// read alone.
-    fn assemble_view(&self, view: Vec<Entry>, said: Vec<Entry>) -> Vec<Entry> {
+        let allowed = self.queue.context_tasks(id);
+        let view = self
+            .store
+            .read_view_scoped(self.topic.as_deref(), &owners, Some(&allowed))?;
         let mut view = collapsed(view, &self.queue.handovers());
-        let mut asked = false;
-        if let Some((task, seq, said)) = &self.request {
-            if self.task == Some(*task) && !view.iter().any(|e| e.seq == *seq) {
-                let after = view
-                    .iter()
-                    .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
-                    .count();
-                view.insert(after, Entry::new(*seq, EntryRole::User, said.clone()));
-                asked = true;
+        // The system prompt is built fresh for each request from the normal-row
+        // text, never read back from the log as a conversation turn.
+        view.retain(|entry| entry.role != EntryRole::System);
+        let mut messages = replay_owned(view);
+        for message in &mut messages {
+            if message.role == Role::System {
+                message.role = Role::User;
             }
         }
-        let mut at = view
-            .iter()
-            .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
-            .count()
-            + usize::from(asked);
-        for entry in said {
-            if view.iter().any(|e| e.seq == entry.seq) {
-                continue;
-            }
-            view.insert(at, entry);
-            at += 1;
-        }
-        view
+        Ok(messages)
     }
 
-    /// What a view weighs on the wire after the loop's stub folding, in the
-    /// meter's own scale. Both sides of the page guard are measured here: one
-    /// raw entry count against a folded request is what let a page pass as a
-    /// saving while the request it produced was heavier than the one before.
-    fn request_weight(&self, view: &[Entry]) -> u32 {
-        let seqs: HashMap<String, u64> = view
-            .iter()
-            .filter_map(|entry| entry.call.as_ref().map(|call| (call.clone(), entry.seq)))
-            .collect();
-        let messages = replay_owned(view.to_vec());
-        fold_request_weighed(
-            &messages,
-            self.fold_at(),
-            self.row_ttl(),
-            &seqs,
-            &self.meter,
-        )
-        .2
+    /// The transcript directory for one row. It is the normal row's own session
+    /// own, so two lanes never write the same `transcript.json` or shell
+    /// output file.
+    pub(crate) fn row_session_dir(&self, id: NodeId) -> PathBuf {
+        self.store
+            .dir()
+            .join(".pearl-sessions")
+            .join(id.to_string())
     }
 
-    /// The conversation as it would go on the wire: the view this request
-    /// carries, replayed, and the queue's digest under it.
-    fn messages(&self) -> Result<Vec<ChatMessage>, StoreError> {
-        Ok(replay_owned(self.view_for_request()?))
-    }
-
-    /// Where a page stops and the rounds it leaves readable begin.
-    ///
-    /// `None` means the tail is the whole view, so a page would replace
-    /// nothing. Otherwise the answer is the last entry the page covers and how
-    /// many entries it leaves readable.
-    ///
-    /// The tail is bounded by the entries it holds, not by a second token
-    /// figure: eight is the newest exchange or two, and the fold point is the
-    /// only weight in the loop (ADR 147). A page is taken when the door says
-    /// so, and the door is one number.
-    ///
-    /// The boundary is not a place in the middle of an exchange: an endpoint
-    /// refuses a tool message whose call is behind the page, and a tail that
-    /// opens with an answer whose question is gone reads as an interruption.
-    fn page_boundary(&self, view: &[pearl_log::Entry]) -> Option<(u64, usize)> {
-        let mut at = view.len().saturating_sub(8);
-        if at == 0 {
-            return None;
+    /// The active context budget for the row in flight: the model's resolved
+    /// window, lowered by any real ceiling the endpoint named.
+    pub(crate) fn row_context_budget(&self) -> ContextBudget {
+        let model = self.row_model();
+        let mut budget = self.settings.context_budget_for(&model);
+        if let Some(learned) = self.learned_window {
+            budget = ContextBudget::for_window(budget.window.min(learned));
         }
-        while at > 0 && at < view.len() {
-            let prev = &view[at - 1];
-            let torn = (view[at].call.is_some() && prev.calls.is_some())
-                || (view[at].role == EntryRole::Assistant && prev.role == EntryRole::User);
-            if !torn {
-                break;
-            }
-            at -= 1;
-        }
-        while at < view.len() && view[at].call.is_some() {
-            at += 1;
-        }
-        if at == 0 {
-            return None;
-        }
-        Some((view[at - 1].seq, view.len() - at))
-    }
-
-    /// Store the page a round wrote, standing in for the rounds before it.
-    ///
-    /// The model decides when its own work is worth less than the room it
-    /// takes, and says so by writing a page: what the row has established,
-    /// what it tried and learned, what is left. The page covers the rounds up
-    /// to the last few readable ones and no further, so the next request
-    /// carries the page and the newest work verbatim (ADR 75) -- nothing is
-    /// summarised, nothing is truncated, and no second model is asked to read
-    /// the transcript the first one wrote.
-    fn take_page(&mut self, id: NodeId, round: usize, said: &str) -> Result<bool, RunnerError> {
-        let Some(page) = facts::carry(said) else {
-            return Ok(false);
-        };
-        let last = self.store.watermark();
-        if last == 0 {
-            return Ok(false);
-        }
-        let view = self.view_for_request()?;
-        let Some((boundary, kept)) = self.page_boundary(&view) else {
-            return Ok(false);
-        };
-        let replaced: u32 = view
-            .iter()
-            .filter(|e| e.seq <= boundary && e.role != EntryRole::System)
-            .map(|e| entry_tokens(e, &self.meter))
-            .sum();
-        let paid = self.meter.tokens(&page);
-        if paid >= replaced {
-            let _ = self.noticed(
-                id,
-                round,
-                format!("history: a page heavier than the rounds it would replace was not taken ({paid} over {replaced} tokens)"),
-            );
-            return Ok(false);
-        }
-        let covers = pearl_log::Coverage {
-            first: 1,
-            last: boundary,
-        };
-        let before = self.request_weight(&view);
-        let projected = Entry::fold(last.saturating_add(1), page.clone(), covers);
-        let after_view = self.view_after_fold(&projected)?;
-        let after = self.request_weight(&after_view);
-        if after >= before {
-            let _ = self.noticed(
-                id,
-                round,
-                format!(
-                    "history: a page that would not shrink the request was not taken ({} over {} tokens)",
-                    pearl_cost::tokens(after),
-                    pearl_cost::tokens(before),
-                ),
-            );
-            return Ok(false);
-        }
-        self.store.append_fold(page, covers)?;
-        self.gauge.folded(id);
-        self.queue.folded(id);
-        self.cache.entry(id).or_default().after_fold();
-        self.read_view = after;
-        let tail = match kept {
-            0 => String::from("the tail did not fit, so the page covers everything"),
-            1 => String::from("kept the last 1 entry readable"),
-            n => format!("kept the last {n} entries readable"),
-        };
-        let _ = self.noticed(
-            id,
-            round,
-            format!(
-                "history: folded {} rounds into a page, {tail}, {} -> {}, to fit the window",
-                round.saturating_sub(1),
-                pearl_cost::tokens(before),
-                pearl_cost::tokens(after),
-            ),
-        );
-        Ok(true)
-    }
-    /// Where the conversation is folded, in the meter's own scale.
-    ///
-    /// The human sets the window and the product folds at a fixed three
-    /// eighths of it. Nothing in the loop can check that against the model
-    /// without spending a request. A refusal spends one: it says the
-    /// conversation that went out was too long, and it says so after the
-    /// prompt has been paid for and nothing came back. So a refusal is
-    /// remembered as a hidden ceiling, and the fold point moves to half of it
-    /// -- half, because the reading that let the request out in the first
-    /// place was the same estimate, and it must not be trusted to land just
-    /// under the edge.
-    ///
-    /// Before any refusal this is exactly `Settings::fold_at`. After one, it
-    /// is the smaller of that and half of what was refused. This is a
-    /// runtime safety bound, not a second human-facing knob.
-    fn fold_at(&self) -> u32 {
-        let set = Settings::fold_at_window(self.row_window());
-        match self.ceiling {
-            Some(ceiling) => set.min(ceiling / 2),
-            None => set,
-        }
+        budget
     }
 
     /// The model a oneshot row names, else the one the status bar chose.
-    fn row_model(&self) -> String {
+    pub(crate) fn row_model(&self) -> String {
         self.row_oneshot
             .as_ref()
             .and_then(|o| o.model.clone())
             .unwrap_or_else(|| self.settings.model())
     }
 
-    /// What the continuation chain `id` stands in already spent: how many rows
-    /// it holds, the rounds and uplink tokens they cost, and how many rows at
-    /// its end left no work behind. The walk runs from the newest row back, so
-    /// the trailing stall run is what the last row's account reads.
-    fn chain_spent(&self, id: NodeId) -> (usize, usize, u64, usize) {
-        let mut rows = 0usize;
-        let mut rounds = 0usize;
-        let mut up = 0u64;
-        let mut stalled = 0usize;
-        let mut seen = std::collections::HashSet::new();
-        let mut at = Some(id);
-        while let Some(node_id) = at {
-            if !seen.insert(node_id) {
-                break;
-            }
-            let Some(node) = self.queue.get(node_id) else {
-                break;
-            };
-            rows += 1;
-            rounds = rounds.saturating_add(node.bills.len());
-            up = up.saturating_add(u64::from(node.cost.up));
-            let progress = if node_id == id {
-                self.row_progress(id)
-            } else {
-                node.commits.unwrap_or(0) > 0 || node.changed.unwrap_or(0) > 0
-            };
-            if progress {
-                stalled = 0;
-            } else {
-                stalled += 1;
-            }
-            at = node.opened_after;
-        }
-        (rows, rounds, up, stalled)
-    }
-
-    /// Whether a row left work behind: a commit it made or a path it wrote.
-    /// The live tool state answers for the row being settled, before its own
-    /// end has recorded those facts on the node.
-    fn row_progress(&self, id: NodeId) -> bool {
-        let tool = |t: &crate::tools::ToolRegistry| {
-            t.commits_of(&id.to_string()).is_some() || !t.paths_of(&id.to_string()).is_empty()
-        };
-        self.tools.as_ref().is_some_and(tool)
-            || self
-                .queue
-                .get(id)
-                .is_some_and(|n| n.commits.unwrap_or(0) > 0 || n.changed.unwrap_or(0) > 0)
-    }
-
     /// The thinking rung this row sends. A oneshot row's own word, when it
     /// has one, wins over the status bar; `auto` -- no word on the wire -- is
     /// spelled as the absence of a rung, so `None` here means auto.
-    fn row_effort(&self, commit_row: bool) -> Option<pearl_settings::Effort> {
+    pub(crate) fn row_effort(&self, commit_row: bool) -> Option<pearl_settings::Effort> {
         match self.row_oneshot.as_ref().and_then(|o| o.effort.as_deref()) {
             Some(word) => pearl_settings::Effort::parse(word),
             None if commit_row => commit_row_effort(self.settings.effort()),
@@ -832,27 +478,10 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    /// How many newest tool results stay whole for this row.
-    fn row_ttl(&self) -> usize {
-        self.row_oneshot
-            .as_ref()
-            .and_then(|o| o.ttl)
-            .unwrap_or_else(|| self.settings.ttl())
-    }
-
-    /// The context size this row was opened with, which is also where its
-    /// fold point rides.
-    fn row_window(&self) -> u32 {
-        self.row_oneshot
-            .as_ref()
-            .and_then(|o| o.window)
-            .unwrap_or_else(|| self.settings.window())
-    }
-
     /// After the endpoint refused the thinking word: a plain row leaves the
     /// status bar on auto for the next request, a oneshot row drops to auto
     /// for itself alone and leaves the status bar as the human set it.
-    fn row_went_auto(&mut self) {
+    pub(crate) fn row_went_auto(&mut self) {
         match self.row_oneshot.as_mut() {
             Some(o) => o.effort = Some(String::from("auto")),
             None => {
@@ -866,7 +495,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// A missing or malformed snapshot is an empty list, not a failure: with
     /// no card there is no cost information, and a spend ceiling that cannot
     /// be checked is not a reason to stop a oneshot row.
-    fn price_cards(&mut self) -> &[pearl_price::Card] {
+    pub(crate) fn price_cards(&mut self) -> &[pearl_price::Card] {
         if self.price_cards.is_none() {
             self.price_cards = Some(
                 pearl_price::load_snapshot(&pearl_price::snapshot_path())
@@ -887,7 +516,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// true spend can only be higher. `None` means no ceiling was reached.
     /// The returned string is the fallback answer when the round itself wrote
     /// no prose.
-    fn oneshot_ceiling_reached(&mut self, id: NodeId, rounds: usize) -> Option<String> {
+    pub(crate) fn oneshot_ceiling_reached(&mut self, id: NodeId, rounds: usize) -> Option<String> {
         let oneshot = self.row_oneshot.clone()?;
         if let Some(cap) = oneshot.rounds
             && rounds >= cap
@@ -998,7 +627,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// Retries stop at the first content delta: a second request after the
     /// endpoint has already started answering would be billed twice for the
     /// same round, so a failure from that point ends the round instead.
-    async fn ask_with_retry(
+    pub(crate) async fn ask_with_retry(
         &self,
         id: NodeId,
         request: &CompletionRequest,
@@ -1043,7 +672,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// round's title, so the screen has a line to show while the round runs
     /// and after it, without a second request for it. The whole completion is
     /// still what comes back, with the timing when any delta arrived.
-    async fn ask_stream(
+    pub(crate) async fn ask_stream(
         &self,
         request: &CompletionRequest,
         mut on_first: impl FnMut(std::time::Instant) + Send,
@@ -1086,7 +715,7 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Teach the meter what the request actually cost, so the next estimate is
     /// in the provider's scale rather than in a character count.
-    fn learn(
+    pub(crate) fn learn(
         &mut self,
         id: NodeId,
         messages: &[ChatMessage],
@@ -1114,13 +743,12 @@ impl<P: Provider + Sync> Runner<P> {
         cost.actual_usd_nano = usage.cost_nano_usd;
         // The bill prints the prompt as fresh plus cached. Fresh is the part
         // the cache did not serve; comparing this round's prompt with the last
-        // one instead made a fold look free and a re-read after a fold look
-        // new.
+        // one instead made a compaction look free and a re-read after a
+        // compaction look new.
         let fresh = billed.saturating_sub(cost.cached.min(billed));
         let at = stamped_now();
         let house = self.provider.house();
-        let mut bill = pearl_cost::Bill::reading(cost, fresh, note).at(at);
-        bill.estimate = self.pending_estimate.take();
+        let bill = pearl_cost::Bill::reading(cost, fresh, note).at(at);
         let mut bill = bill.model(asked_model);
         if !house.is_empty() {
             bill = bill.house(house.clone());
@@ -1145,7 +773,7 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Tell the human what a row has paid, once per whole window.
     ///
-    /// The window is the number the human set for a conversation. A row that
+    /// The window is the model's context window. A row that
     /// has sent more than that without settling is a row paid for twice over
     /// -- every round re-sends the whole conversation -- and the report
     /// already carries the bill of each round; what it does not say is that
@@ -1159,7 +787,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// A notice stamped with the clock, since the queue keeps the line and the
     /// runner is the one that knows when. Every notice the loop writes goes
     /// through here, so the report never has to guess.
-    fn noticed(
+    pub(crate) fn noticed(
         &mut self,
         id: NodeId,
         round: usize,
@@ -1171,7 +799,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// A round's tool call that came back wrong -- a shell command with a
     /// non-zero exit, or any other tool refusing or failing -- written to its
     /// own log beside the conversation log. The conversation log already
-    /// carries the round's tool answer, but it is folded, packed and read by
+    /// carries the round's tool answer, but it is packed and read by
     /// the loop; failures are worth keeping straight when asking whether the
     /// model misread its own tool or the harness handed it a broken shell or
     /// a refused write. Nothing here reaches the model or the surface: it is
@@ -1180,7 +808,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.dir().join("pearl-round-failures.jsonl")
     }
 
-    fn log_round_failure(
+    pub(crate) fn log_round_failure(
         &self,
         id: NodeId,
         round: usize,
@@ -1214,8 +842,8 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    fn tell_the_spend(&mut self, id: NodeId, first_round: bool) {
-        let window = u64::from(self.row_window());
+    pub(crate) fn tell_the_spend(&mut self, id: NodeId, first_round: bool) {
+        let window = u64::from(self.row_context_budget().window);
         if window == 0 {
             return;
         }
@@ -1268,8 +896,8 @@ impl<P: Provider + Sync> Runner<P> {
     /// load. The bill already carries the price; what it does not carry is
     /// the fall, which is the part a person can act on. Said once per row,
     /// and never on a round that had no cache to lose: a task's first
-    /// request and the first after a fold are billed whole by design.
-    fn tell_the_cache(&mut self, id: NodeId, grew: bool, up: u32, cached: u32) {
+    /// request and the first after a compaction are billed whole by design.
+    pub(crate) fn tell_the_cache(&mut self, id: NodeId, grew: bool, up: u32, cached: u32) {
         let fell = self.cache.entry(id).or_default().observe(grew, up, cached);
         let Some(pct) = fell else {
             return;
@@ -1307,8 +935,6 @@ impl<P: Provider + Sync> Runner<P> {
         runner.claims = self.claims.clone();
         runner.net = self.net;
         runner.meter = self.meter;
-        runner.launch_tree = self.launch_tree.clone();
-        runner.launch_skills = self.launch_skills.clone();
         runner.releases = Arc::clone(&self.releases);
         runner
     }
@@ -1346,9 +972,6 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     async fn step_from(&mut self, chosen: Option<NodeId>) -> Result<Option<NodeId>, RunnerError> {
-        if let Some(last) = self.request.as_ref().map(|(id, _, _)| *id) {
-            self.close_the_row(last)?;
-        }
         // A dispatch batch that settled since the last step owes the default
         // baseline one continuation. It is idempotent, so running it here and
         // in `Worker::ready` can only open it once.
@@ -1470,7 +1093,7 @@ impl<P: Provider + Sync> Runner<P> {
                 Ok(pearl_git::worktree::SyncOutcome::NeedsCommit) => {
                     match self
                         .queue
-                        .resolve_on_line(source, "Commit the resolved merge with the commit tool")
+                        .resolve_on_line(source, "Commit the resolved merge with git")
                     {
                         Ok(row) => return Ok(Some(row)),
                         Err(e) => {
@@ -1668,9 +1291,9 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// What the harness says when the model calls `kind` on a row with no human
-    /// to answer it: a oneshot or aggressive row decides for itself, and the
+    /// to answer it: a oneshot row decides for itself, and the
     /// notice records the question it answered.
-    fn self_answered(
+    pub(crate) fn self_answered(
         &mut self,
         id: NodeId,
         rounds: usize,
@@ -1689,29 +1312,9 @@ impl<P: Provider + Sync> Runner<P> {
         let mode = if self.row_oneshot.is_some() {
             "a oneshot"
         } else {
-            "an aggressive"
+            "an autonomous"
         };
         format!("{kind}: {lead}{mode} row{rest}")
-    }
-
-    /// Record one answered call in the log and hand its result back to the
-    /// wire: the seq is keyed to the call id, and the message the model reads
-    /// is the answer, shortened when it is a tool's reading.
-    fn answer_call(
-        &mut self,
-        call: &str,
-        said: String,
-        seqs: &mut HashMap<String, u64>,
-        shortened: bool,
-    ) -> std::result::Result<ChatMessage, RunnerError> {
-        let seq = self.store.append_answered(call.to_string(), said.clone())?;
-        seqs.insert(call.to_string(), seq);
-        let content = if shortened {
-            truncate_output(&said)
-        } else {
-            said
-        };
-        Ok(ChatMessage::tool_result(call.to_string(), content))
     }
 
     /// Open the row a sync left behind ahead of this one on the row's own line
@@ -1835,7 +1438,7 @@ impl<P: Provider + Sync> Runner<P> {
                     continue;
                 }
                 let named = roots.iter().any(|root| {
-                    pearl_git::worktree::names_repo(
+                    pearl_git::submodule::names_repo(
                         root,
                         &held.name,
                         Path::new(&held.repo),
@@ -1850,9 +1453,9 @@ impl<P: Provider + Sync> Runner<P> {
             // A discovered repository becomes a baseline only when the task
             // names it and no baseline for it exists.
             for root in &roots {
-                let repos = pearl_git::worktree::repositories(root);
+                let repos = pearl_git::submodule::repositories(root);
                 for (declared, path) in &repos {
-                    if !pearl_git::worktree::names_repo(root, declared, path, &task_text) {
+                    if !pearl_git::submodule::names_repo(root, declared, path, &task_text) {
                         continue;
                     }
                     let repo = path.to_string_lossy().to_string();
@@ -1900,9 +1503,9 @@ impl<P: Provider + Sync> Runner<P> {
                 .map(|held| PathBuf::from(&held.repo))
                 .or_else(|| self.root.clone())
                 .unwrap_or_else(|| base.clone());
-            let origin_repos = pearl_git::worktree::repositories(&route_root);
+            let origin_repos = pearl_git::submodule::repositories(&route_root);
             let origin_work = (!targets.is_empty())
-                .then(|| pearl_git::worktree::names_origin_work(&origin_repos, &task_text))
+                .then(|| pearl_git::submodule::names_origin_work(&origin_repos, &task_text))
                 .flatten();
             if let Some(path) = &origin_work {
                 let names: Vec<&str> = targets.iter().map(|(_, name)| name.as_str()).collect();
@@ -2086,7 +1689,7 @@ impl<P: Provider + Sync> Runner<P> {
                         if let Some(row) = self.open_ahead_of_sync(
                             id,
                             &worktree,
-                            String::from("Commit the resolved merge with the commit tool"),
+                            String::from("Commit the resolved merge with git"),
                             String::from("git: the line's merge is resolved but not committed; a commit row runs first"),
                             String::from("git: the line's merge is resolved but not committed; a oneshot row opens no commit row"),
                             String::from("git: the resolved merge could not be queued for a commit"),
@@ -2131,26 +1734,13 @@ impl<P: Provider + Sync> Runner<P> {
             }
         }
         self.billed = self.queue.get(id).map(|n| n.bills.len()).unwrap_or(0);
-        // A runner carries one row's conversation at a time. The fold count
-        // and view left by the previous row must not decide whether this
-        // row's first fold is news or how its first estimate is scaled.
-        self.last_fold = 0;
-        self.read_view = 0;
-        self.pending_estimate = None;
+        self.learned_window = None;
+        self.transcript = None;
         let topic = self.queue.line_of(id);
         self.task = Some(id);
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
-        // A oneshot row settles inside itself at its own pace: no soft nudge
-        // to conclude and no hard limit unless the human set one. An ordinary
-        // row runs the one shared budget (8 soft, 16 hard) in either flow;
-        // aggressive turns its hard ceiling into the next row, cautious hands
-        // the line back to the human (ADR 209).
-        let (round_soft, round_hard) = round_budget(
-            self.row_oneshot.as_ref().map(|oneshot| oneshot.rounds),
-            self.is_commit_handoff(id),
-        );
         let (title, steering): (String, Vec<String>) = self
             .queue
             .get(id)
@@ -2167,814 +1757,41 @@ impl<P: Provider + Sync> Runner<P> {
             self.store.append(EntryRole::User, s)?;
         }
         self.queue.drain_steering(id)?;
-        let said = self.store.append(EntryRole::User, title.clone())?;
-        self.request = Some((id, said, title));
+        self.store.append(EntryRole::User, title.clone())?;
+        let session = self.row_session_dir(id);
         if let Some(root) = row_root.as_deref() {
-            let contract = self.row_contract(root);
-            if !contract.is_empty() {
-                self.store.append(EntryRole::Note, contract)?;
-            }
+            let _ = pearl_git::worktree::exclude_local(root, ".pearl-sessions/");
         }
-
-        let view = self.view_for_request()?;
-        let mut seqs: HashMap<String, u64> = view
-            .iter()
-            .filter_map(|entry| entry.call.as_ref().map(|call| (call.clone(), entry.seq)))
-            .collect();
-        let mut messages = replay_owned(view);
-        let specs = self.all_specs();
-        let base_rounds = self
-            .queue
-            .get(id)
-            .map(|n| n.cost.rounds as usize)
-            .unwrap_or(0);
-        let anchor = if base_rounds == 0 {
-            facts::price_anchor(&self.queue.settled(5))
-        } else {
-            None
-        };
-        let guess = if base_rounds == 0 {
-            facts::estimated_plan(&self.queue.settled(5))
-        } else {
-            None
-        };
-
-        let mut rounds = 0;
-        let mut taught = false;
-        let mut memory = RepeatMemory {
-            root: row_root,
-            ..Default::default()
-        };
-        let mut overflowed = false;
-        // Tool calls the sandbox refused in this row, counted so repeated
-        // probing past the boundary stops instead of buying round after
-        // round and opening new rows for the next attempt. Once the limit
-        // trips, the model is told to change course; a further refusal ends
-        // the row and no next move may open another one.
-        let mut sandbox_refusals = 0usize;
-        let mut counted_refusals = 0usize;
-        let mut sandbox_fused = false;
-        loop {
-            rounds += 1;
-            self.log_bills(id)?;
-            if self.halted(id) {
-                self.store
-                    .append(EntryRole::User, "[the human cancelled this task: everything above it is work in progress, not an answer]")?;
-                return Ok(RowStep::Ran(id));
-            }
-            for message in self.read_steering(id)? {
-                messages.push(message);
-            }
-            messages = normalize_tool_pairs(messages);
-            let began = std::time::Instant::now();
-            self.queue.round_began(id, began);
-            let _ = self.queue.note(id, "asking the model");
-            let asked_model = self.row_model();
-            let total_rounds = base_rounds.saturating_add(rounds);
-            let closing = total_rounds >= round_hard;
-            let point = self.fold_at();
-            let (mut request_messages, folded, request_weight) =
-                fold_request_weighed(&messages, point, self.row_ttl(), &seqs, &self.meter);
-            let folded_count = folded.folded;
-            let fold_before = self.last_fold;
-            let prev_view = self.read_view;
-            self.read_view = request_weight;
-            if folded_count > fold_before {
-                self.last_fold = folded_count;
-                // The stubs moved the middle of the conversation, so this
-                // request carries a prefix no cache holds: billed whole by
-                // design, and a new baseline for the rounds after it.
-                self.cache.entry(id).or_default().after_fold();
-                let _ = self.noticed(
-                    id,
-                    rounds,
-                    format!(
-                        "history: folded {} older tool outputs to stubs at the {} fold point (request now {})",
-                        folded_count,
-                        pearl_cost::tokens(point),
-                        pearl_cost::tokens(self.read_view),
-                    ),
-                );
-            }
-            let bills = self
-                .queue
-                .get(id)
-                .map(|n| n.bills.clone())
-                .unwrap_or_default();
-            self.pending_estimate = Some(predict_estimate(
-                &bills,
-                self.read_view,
-                prev_view,
-                folded_count > fold_before,
-                closing,
-                static_prefix_tokens(&messages, &specs, &self.meter),
-            ));
-            shorten_call_ids(&mut request_messages);
-            let mut status = facts::status(
-                total_rounds,
-                round_soft,
-                round_hard,
-                self.read_view,
-                self.fold_at(),
-                self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
-                self.tools.as_ref().map(|t| t.root()),
-                anchor.as_deref(),
-                total_rounds == 1 && self.queue.plan(id).is_none(),
-                self.last_fold > 0,
-            );
-            if self.row_oneshot.is_some() {
-                status.push_str(
-                    " | oneshot: no human is available and no row may be opened; decide for yourself from what you have and finish the task in this row",
-                );
-            } else if self.row_oneshot.is_none()
-                && self.settings.flow() == pearl_settings::Flow::Aggressive
-            {
-                status.push_str(
-                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and answer plainly when the task is delivered -- a row that reaches its round limit is continued on this line by the runner",
-                );
-            }
-            if self.queue.commit_of(id).is_some() {
-                status.push_str(
-                    " | this row only commits the paths its title names: do not change files or run tests, do not re-survey the tree; call the commit tool now or name what blocks it",
-                );
-            } else if self.queue.get(id).is_some_and(|n| n.commit_only) {
-                status.push_str(
-                    " | this row only commits the staged merge its title names: do not change files or run tests, do not re-survey the tree; call the commit tool now or name what blocks it",
-                );
-            }
-            request_messages.push(ChatMessage::new(Role::User, status));
-            let request = CompletionRequest {
-                model: asked_model.clone(),
-                effort: self.row_effort(self.is_commit_handoff(id)),
-                summary: None,
-                dialect: self.settings.dialect(),
-                window: self.row_window(),
-                messages: request_messages,
-                tools: specs.clone(),
-            };
-            let (mut completion, timing, title) = match self.ask_with_retry(id, &request).await {
-                Ok(answer) => answer,
-                Err(ProviderError::Refused { status, kind, .. })
-                    if !taught
-                        && matches!(
-                            kind,
-                            RefusalKind::ThinkingField | RefusalKind::ThinkingRung
-                        ) =>
-                {
-                    taught = true;
-                    let said = match self.row_effort(self.is_commit_handoff(id)) {
-                        Some(rung) if kind == RefusalKind::ThinkingRung => {
-                            let said = self.settings.refuse(rung);
-                            self.row_went_auto();
-                            said
-                        }
-                        Some(_) | None => {
-                            let said = self.settings.refuse_the_field();
-                            self.row_went_auto();
-                            said
-                        }
-                    };
-                    let _ = self
-                        .queue
-                        .note(id, format!("refused ({status}): {said}, retrying"));
-                    continue;
-                }
-                Err(ProviderError::Refused {
-                    status,
-                    kind: RefusalKind::ContextOverflow,
-                    ..
-                }) if !overflowed => {
-                    overflowed = true;
-                    let shown = self.view_for_request()?;
-                    let sent = shown
-                        .iter()
-                        .fold(0u32, |n, e| n.saturating_add(entry_tokens(e, &self.meter)));
-                    let learned = self.ceiling.map_or(sent, |seen| seen.min(sent));
-                    self.ceiling = Some(learned);
-                    let _ = self.queue.note(
-                        id,
-                        format!("the window was full ({status}): asking for a page"),
-                    );
-                    messages = self.messages()?;
-                    let dropped = trim_to_fold(&mut messages, self.fold_at(), &self.meter);
-                    self.queue.window_full(id, dropped);
-                    if dropped > 0 {
-                        messages.insert(1, ChatMessage::new(Role::User, facts::left_out(dropped)));
-                        // Dropping the oldest exchanges rewrote the head of the
-                        // conversation, so the retry carries a prefix no cache
-                        // holds: billed whole by design, and the baseline for
-                        // the rounds after it -- the same price a fold pays.
-                        self.cache.entry(id).or_default().after_fold();
-                    }
-                    continue;
-                }
-                Err(e) => {
-                    self.keep_facts(id)?;
-                    self.queue.fail(id, format!("provider: {e}"))?;
-                    return Ok(RowStep::Ran(id));
-                }
-            };
-            let mut plan_only = false;
-            let priced = pearl_core::Plan::parse(&completion.content);
-            if priced.is_none()
-                && total_rounds == 1
-                && self.queue.plan(id).is_none()
-                && let Some(guess) = guess
-            {
-                // The first round went by without a price. The human still
-                // gets a number to hold the row to, marked as the estimate it
-                // is, so the promised line never flickers out.
-                self.queue.plan_the_row(id, guess)?;
-            }
-            if let Some(plan) = priced {
-                if self.queue.plan(id).is_none() {
-                    self.queue.plan_the_row(id, plan)?;
-                }
-                let stripped = pearl_core::Plan::strip(&completion.content);
-                if stripped.trim().is_empty() && !completion.wants_tools() {
-                    plan_only = true;
-                } else {
-                    completion.content = stripped;
-                }
-            }
-            let root = self.tools.as_ref().map(|tools| tools.root().to_path_buf());
-            let note = work(&completion, root.as_deref());
-            self.learn(
-                id,
-                &request.messages,
-                completion.usage,
-                began.elapsed().as_millis() as u64,
-                timing,
-                note,
-                rounds,
-                &asked_model,
-                request_images(&request.messages),
-                completion
-                    .reasoning
-                    .as_deref()
-                    .map(estimate_text)
-                    .unwrap_or(0),
-                completion.reasoning.clone().or_else(|| title.clone()),
-                round_turns(&completion, root.as_deref()),
-            );
-            if let Some(fallback) =
-                self.oneshot_ceiling_reached(id, base_rounds.saturating_add(rounds))
-            {
-                let said = if completion.content.trim().is_empty() {
-                    fallback
-                } else {
-                    completion.content.trim().to_string()
-                };
-                self.queue.complete(id, said)?;
-                return Ok(RowStep::Ran(id));
-            }
-            if self.halted(id) {
-                self.store.append(
-                    EntryRole::User,
-                    "[the human cancelled this task while the model was answering: the answer above was not kept]",
-                )?;
-                return Ok(RowStep::Ran(id));
-            }
-            if plan_only {
-                self.keep_thinking(id, &completion, title.as_deref())?;
-                self.store
-                    .append(EntryRole::Assistant, completion.content.clone())?;
-                messages.push(ChatMessage::new(
-                    Role::Assistant,
-                    completion.content.clone(),
-                ));
-                continue;
-            }
-            let ran_tools = base_rounds.saturating_add(rounds) < round_hard
-                && completion.wants_tools()
-                && (self.tools.is_some() || wants_ask(&completion));
-            if ran_tools {
-                messages.push(ChatMessage::assistant_calls(completion.tool_calls.clone()));
-                self.store.append_asked(
-                    serde_json::to_string(&completion.tool_calls).unwrap_or_default(),
-                    format!("[calling {} tool(s)]", completion.tool_calls.len()),
-                )?;
-                self.keep_thinking(id, &completion, title.as_deref())?;
-                // Results are collected by call position so they reach the
-                // wire in the same order as the calls that asked for them.
-                let mut tool_results: Vec<Option<ChatMessage>> =
-                    (0..completion.tool_calls.len()).map(|_| None).collect();
-                // What each call answered, whole, for the report: the wire gets
-                // the shortened copy, the round's own turn the full one.
-                let mut spoken: Vec<Option<String>> =
-                    (0..completion.tool_calls.len()).map(|_| None).collect();
-                // The loop's own moves (ask, a picture, the surface, a skill)
-                // answer here, each in the call position that asked for it.
-                for (at, call) in completion.tool_calls.iter().enumerate().filter(|(_, c)| {
-                    matches!(
-                        c.function.name.as_str(),
-                        ASK | REQUEST_IMAGE | SURFACE | SKILL
-                    )
-                }) {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let field = |name: &str| {
-                        args.get(name)
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string()
-                    };
-                    let (said, shortened) = match call.function.name.as_str() {
-                        ASK => {
-                            let question = field("question");
-                            let said = if self.runs_without_a_human() {
-                                self.self_answered(
-                                    id,
-                                    rounds,
-                                    "ask",
-                                    &question,
-                                    "this is ",
-                                    " with no human to ask: decide for yourself from what you have and keep going",
-                                )
-                            } else {
-                                self.wait_for_human(id, &question, "waiting for you").await
-                            };
-                            (said, false)
-                        }
-                        REQUEST_IMAGE => {
-                            let reason = args
-                                .get("reason")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.trim().is_empty())
-                                .unwrap_or("the pixels matter to this task")
-                                .to_string();
-                            let said = if self.runs_without_a_human() {
-                                self.self_answered(
-                                    id,
-                                    rounds,
-                                    "request_image",
-                                    &reason,
-                                    "no picture can be attached to ",
-                                    ": proceed with what you have and name the missing picture if it matters",
-                                )
-                            } else {
-                                let question = format!(
-                                    "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
-                                );
-                                self.wait_for_human(id, &question, "waiting for a picture")
-                                    .await
-                            };
-                            (said, false)
-                        }
-                        SURFACE => {
-                            let part = args.get("part").and_then(Value::as_str).unwrap_or("all");
-                            let said = match &self.surface {
-                                Some(read) => {
-                                    read(part).unwrap_or_else(|why| format!("surface: {why}"))
-                                }
-                                None => String::from(
-                                    "surface: no live surface is attached to this launch",
-                                ),
-                            };
-                            (said, true)
-                        }
-                        // A skill is the loop's own move too: the ground lists
-                        // names only, and the body is read from the tree or
-                        // pearl's home here, when the work asks for it by name.
-                        _ => {
-                            let root = self
-                                .tools
-                                .as_ref()
-                                .map(|t| t.root().to_path_buf())
-                                .or_else(|| self.root.clone())
-                                .unwrap_or_default();
-                            (pearl_skills::answer(&root, &field("name")), true)
-                        }
-                    };
-                    spoken[at] = Some(said.clone());
-                    tool_results[at] =
-                        Some(self.answer_call(&call.id, said, &mut seqs, shortened)?);
-                }
-                {
-                    if let Some(tools) = &mut self.tools {
-                        let tools_began = std::time::Instant::now();
-                        tools.for_row(self.queue.clone(), id);
-                        let root = tools.root().to_path_buf();
-                        let asked: Vec<(usize, Value)> = completion
-                            .tool_calls
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, call)| {
-                                !call.function.name.is_empty()
-                                    && !matches!(
-                                        call.function.name.as_str(),
-                                        ASK | REQUEST_IMAGE | SURFACE | SKILL | "look"
-                                    )
-                            })
-                            .map(|(at, call)| {
-                                (
-                                    at,
-                                    serde_json::from_str(&call.function.arguments)
-                                        .unwrap_or(Value::Null),
-                                )
-                            })
-                            .collect();
-                        for (at, args) in &asked {
-                            let call = &completion.tool_calls[*at];
-                            let _ = self
-                                .queue
-                                .note(id, act(&call.function.name, args, Some(&root)));
-                        }
-                        let readings = asked.len() > 1
-                            && asked.iter().all(|(at, _)| {
-                                matches!(
-                                    completion.tool_calls[*at].function.name.as_str(),
-                                    "read" | "search"
-                                )
-                            });
-                        let mut outputs: Vec<pearl_tools::ToolOutput> =
-                            Vec::with_capacity(asked.len());
-                        if readings {
-                            let futures = asked.iter().map(|(at, args)| {
-                                let call = &completion.tool_calls[*at];
-                                tools.inspect(&call.function.name, args.clone())
-                            });
-                            for output in futures::future::join_all(futures).await {
-                                outputs.push(output.unwrap_or_else(|| {
-                                    pearl_tools::ToolOutput::err("not a reading tool")
-                                }));
-                            }
-                        } else {
-                            for (at, args) in &asked {
-                                let call = &completion.tool_calls[*at];
-                                outputs.push(tools.call(&call.function.name, args.clone()).await);
-                            }
-                        }
-                        for (at, call) in completion
-                            .tool_calls
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, c)| c.function.name == "look")
-                        {
-                            let args: Value = serde_json::from_str(&call.function.arguments)
-                                .unwrap_or(Value::Null);
-                            let _ = self.queue.note(id, "looking at a picture on this row");
-                            let (said, refs, parts) = match look_image(&self.queue, id, &args) {
-                                Ok(found) => found,
-                                Err(why) => (why, Vec::new(), Vec::new()),
-                            };
-                            if !refs.is_empty() {
-                                let seen = self.images_logged.entry(id).or_default();
-                                for image in &refs {
-                                    seen.insert((image.label.clone(), image.fingerprint));
-                                }
-                            }
-                            let seq = self.store.append_answered_with_images(
-                                call.id.clone(),
-                                said.clone(),
-                                refs,
-                            )?;
-                            seqs.insert(call.id.clone(), seq);
-                            tool_results[at] = Some(
-                                ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
-                            );
-                        }
-                        if let Some(outcome) =
-                            asked
-                                .iter()
-                                .zip(outputs.iter())
-                                .find_map(|((at, _), output)| {
-                                    outcome_of(
-                                        completion.tool_calls[*at].function.name.as_str(),
-                                        output,
-                                    )
-                                })
-                        {
-                            self.queue.mark_round(id, outcome);
-                        }
-                        for ((at, args), output) in asked.iter().zip(outputs) {
-                            let call = &completion.tool_calls[*at];
-                            if let Some(notice) = output.notice.clone() {
-                                let _ = self.noticed(id, rounds, notice);
-                            }
-                            if output.is_error
-                                && output
-                                    .notice
-                                    .as_deref()
-                                    .is_some_and(|notice| notice.starts_with("sandbox:"))
-                            {
-                                sandbox_refusals += 1;
-                            }
-                            if outcome_of(&call.function.name, &output).is_some() {
-                                self.log_round_failure(
-                                    id,
-                                    rounds,
-                                    &call.function.name,
-                                    args,
-                                    &output,
-                                );
-                            }
-                            let mut notes: Vec<String> = Vec::new();
-                            let mut pointer: Option<String> = None;
-                            let mut sed_nudge: Option<String> = None;
-                            let mut shell_read: Option<(String, usize, usize)> = None;
-                            let name = call.function.name.as_str();
-                            // The lines a read without a seq covers: the answer
-                            // is looked up and remembered by this same window.
-                            let window = (name == "read" && args.get("seq").is_none())
-                                .then(|| pearl_tools::read_window(args))
-                                .flatten()
-                                .map(|(paths, offset, limit)| {
-                                    (paths, offset, (offset + limit).saturating_sub(1))
-                                });
-                            // A shell command may touch anything, so it clears
-                            // the memory unless it is plainly read-only.
-                            match name {
-                                "edit" | "write" => {
-                                    memory.wrote(args.get("path").and_then(Value::as_str));
-                                }
-                                "bash" => {
-                                    let command = args.get("command").and_then(Value::as_str);
-                                    let looks_only = command.is_some_and(shell_reads_only);
-                                    if !looks_only {
-                                        memory.wrote(None);
-                                    }
-                                    if looks_only && let Some(command) = command {
-                                        sed_nudge = sed_range_nudge(command);
-                                        if !output.is_error
-                                            && let Some(spec) = shell_read_spec(command)
-                                            && let Some(lines) = shell_output_lines(&output.content)
-                                        {
-                                            let start = spec.start;
-                                            let end = start.saturating_add(lines.saturating_sub(1));
-                                            let key = memory.key(&spec.path, &spec.walked);
-                                            if let Some(seq) = memory.covers(&key, start, end) {
-                                                pointer = Some(format!(
-                                                    "{} lines {start}-{end} are already in this conversation at seq {seq}; call read {{\"seq\":{seq}}} if you need them again instead of running the same command",
-                                                    spec.path
-                                                ));
-                                            } else {
-                                                shell_read = Some((key, start, end));
-                                            }
-                                        }
-                                    }
-                                }
-                                "read" if args.get("seq").is_none() => {
-                                    if let Some((paths, offset, to)) = &window {
-                                        let covered: Vec<Option<u64>> = paths
-                                            .iter()
-                                            .map(|path| {
-                                                memory.covers(&memory.key(path, &[]), *offset, *to)
-                                            })
-                                            .collect();
-                                        if let Some(seq) = covered.iter().copied().flatten().next()
-                                            && covered.iter().all(Option::is_some)
-                                        {
-                                            let named = if paths.len() == 1 {
-                                                format!("{} lines {offset}-{to}", paths[0])
-                                            } else {
-                                                format!("these {} files", paths.len())
-                                            };
-                                            pointer = Some(format!(
-                                                "{named} are already in this conversation at seq {seq}; call read {{\"seq\":{seq}}} if you need them again instead of reading the same lines"
-                                            ));
-                                        }
-                                    }
-                                }
-                                "search" => {
-                                    if let Some(seq) = memory.searched(args) {
-                                        pointer = Some(format!(
-                                            "this exact search was already answered at seq {seq}; call read {{\"seq\":{seq}}} if you need the matches again"
-                                        ));
-                                    }
-                                }
-                                _ => {}
-                            }
-                            if pointer.is_none()
-                                && let Some(nudge) = sed_nudge
-                            {
-                                notes.push(nudge);
-                            }
-                            let seq = self
-                                .store
-                                .append_answered(call.id.clone(), output.content.clone())?;
-                            seqs.insert(call.id.clone(), seq);
-                            spoken[*at] = Some(output.content.clone());
-                            if let Some((key, start, end)) = shell_read {
-                                memory.remember(key, (start, end, seq));
-                            }
-                            let mut said = match pointer {
-                                Some(why) => format!("[the loop: {why}]"),
-                                None => {
-                                    match name {
-                                        "read" if args.get("seq").is_none() => {
-                                            if let Some((paths, offset, to)) = &window {
-                                                for path in paths {
-                                                    let key = memory.key(path, &[]);
-                                                    memory.remember(key, (*offset, *to, seq));
-                                                }
-                                            }
-                                        }
-                                        "search" => memory.searched_at(args, seq),
-                                        _ => {}
-                                    }
-                                    truncate_output(&output.content)
-                                }
-                            };
-                            for note in notes {
-                                said.push_str(&format!("\n[the loop: {note}]"));
-                            }
-                            tool_results[*at] =
-                                Some(ChatMessage::tool_result(call.id.clone(), said));
-                        }
-                        self.queue
-                            .add_time(id, tools_began.elapsed().as_millis() as u64);
-                        self.name_topic_work(id);
-                    }
-                }
-                // Every call needs an answer before the conversation goes on,
-                // including one this launch cannot run (for example a
-                // workspace tool when no workspace is attached). Answering it
-                // here keeps the wire valid and tells the model why.
-                for (at, result) in tool_results.iter_mut().enumerate() {
-                    if result.is_none() {
-                        let call = &completion.tool_calls[at];
-                        let said = format!(
-                            "tool `{}` was not run: no tool is available for it in this round",
-                            call.function.name
-                        );
-                        let seq = self.store.append_answered(call.id.clone(), said.clone())?;
-                        seqs.insert(call.id.clone(), seq);
-                        spoken[at] = Some(said.clone());
-                        *result = Some(ChatMessage::tool_result(call.id.clone(), said));
-                    }
-                }
-                // The round's bill came when the model answered; what the
-                // tools said back joins the turn it asked in, so the report
-                // reads the whole round before any log is read back.
-                for (at, said) in spoken.into_iter().enumerate() {
-                    if let Some(said) = said {
-                        self.queue.heard_round(id, at, said);
-                    }
-                }
-                messages.extend(tool_results.into_iter().flatten());
-                // A defensive pass: the round has already put its results in
-                // call order, and this keeps any earlier weirdness from
-                // reaching the provider and poisoning every later round.
-                messages = normalize_tool_pairs(messages);
-                if self.take_page(id, rounds, &completion.content)? {
-                    messages = self.messages()?;
-                }
-                let refused_this_round = sandbox_refusals > counted_refusals;
-                counted_refusals = sandbox_refusals;
-                if refused_this_round && sandbox_fused {
-                    // The model was already told to change course and hit
-                    // the boundary again: the direction is a dead end, so
-                    // end the row before another request or another row.
-                    let _ = self.noticed(
-                        id,
-                        rounds,
-                        format!(
-                            "sandbox refusal repeated after the stop notice ({sandbox_refusals}); the row stopped instead of opening another round or row"
-                        ),
-                    );
-                    let said = format!(
-                        "stopped: the sandbox refused {sandbox_refusals} tool call(s) in this row, including one after the harness asked for another approach; the policy is fixed for this launch, so no further round or row was opened. Report what was blocked and what remains."
-                    );
-                    self.store.append(EntryRole::Assistant, said.clone())?;
-                    self.queue.complete(id, said)?;
-                    return Ok(RowStep::Ran(id));
-                }
-                if !sandbox_fused && sandbox_refusals >= SANDBOX_REFUSAL_LIMIT {
-                    sandbox_fused = true;
-                    let _ = self.noticed(
-                        id,
-                        rounds,
-                        format!(
-                            "sandbox refusal limit reached ({sandbox_refusals}); asked the model to abandon this direction or work inside the boundary"
-                        ),
-                    );
-                    let note = format!(
-                        "[harness] sandbox stop: {sandbox_refusals} tool call(s) in this row were refused by the sandbox. The boundary is fixed for this launch: do not retry the refused path or look for another way around the sandbox. Either abandon this direction or adjust to an approach that stays inside the allowed ground; if no such approach exists, report what was blocked and finish."
-                    );
-                    self.store.append(EntryRole::User, note)?;
-                    messages = self.messages()?;
-                }
-                continue;
-            }
-
-            self.keep_thinking(id, &completion, title.as_deref())?;
-            self.store
-                .append(EntryRole::Assistant, completion.content.clone())?;
-            self.keep_facts(id)?;
-            let wrote_a_page = facts::carry(&completion.content).is_some();
-            if wrote_a_page {
-                self.take_page(id, rounds, &completion.content)?;
-            }
-            let mut said = if wrote_a_page {
-                facts::without_page(&completion.content)
-            } else {
-                completion.content.clone()
-            };
-            let oneshot = self.row_oneshot.is_some();
-            if said.trim().is_empty() && oneshot {
-                // A oneshot row has no human to hand an empty answer back to.
-                // Complete it with a plain statement so it never stands open.
-                said = String::from(
-                    "finished without a written answer; the log keeps the rounds above",
-                );
-            } else if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= round_hard {
-                said = String::from(
-                    "stopped at the hard round limit without a written answer; the log keeps the rounds above",
-                );
-            }
-            if wrote_a_page && said.trim().is_empty() {
-                messages = self.messages()?;
-                continue;
-            }
-            if oneshot {
-                // A oneshot row has no row it may open and no human to ask;
-                // its answer ends it. The human typed its ceiling, so a row
-                // that reached it stops there.
-                self.queue.complete(id, said.trim().to_string())?;
-                return Ok(RowStep::Ran(id));
-            }
-            // A row cut off by its round ceiling opens the next row on the
-            // same line: the cut is the one objective sign the work is
-            // unfinished, so an aggressive run keeps moving without a human
-            // to push it -- and without the model naming a next move, which
-            // only invited it to invent work or never finish. Cautious runs
-            // stop at the ceiling and hand the line back to the human. A
-            // batch member never opens a row of its own, because the
-            // coordinator owns the round. The chain a row stands in is capped
-            // at CHAIN_ROUNDS rounds and CHAIN_UP uplink tokens; past that
-            // the row answers and the line rests.
-            let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
-            let aggressive =
-                !sandbox_fused && self.settings.flow() == pearl_settings::Flow::Aggressive;
-            let batch_member = self
-                .queue
-                .get(id)
-                .is_some_and(|n| n.dispatch_group.is_some());
-            // A commit row runs a short hand-off (COMMIT_SOFT/COMMIT_HARD)
-            // and is not a task: continuing it would hand a four-round job the
-            // full aggressive budget and let it wander rounds over work it
-            // did not do. The blocked row runs next regardless.
-            let commit_row = self.is_commit_handoff(id);
-            if hit_ceiling && aggressive && !batch_member && !commit_row {
-                let (chain_rows, chain_rounds, chain_up, stalled) = self.chain_spent(id);
-                if chain_rows < CHAIN_ROWS && chain_up < CHAIN_UP && stalled < CHAIN_STALLED {
-                    let title = facts::continuation_title(&self.queue, id);
-                    let _ = self.noticed(
-                        id,
-                        rounds,
-                        format!(
-                            "round ceiling {round_hard} reached; the next row on this line continues the work"
-                        ),
-                    );
-                    // The cut row settles before its continuation opens, so
-                    // the continuation reads it as a handover line (request,
-                    // fold, answer) rather than as sixteen raw rounds. The
-                    // handover is rebuilt from the node, so it must exist
-                    // before the next row builds its request.
-                    self.queue.complete(id, said.clone())?;
-                    self.close_the_row(id)?;
-                    self.queue.continue_after(id, title)?;
-                    return Ok(RowStep::Ran(id));
-                } else {
-                    let _ = self.noticed(
-                        id,
-                        rounds,
-                        format!(
-                            "chain budget spent ({chain_rows} rows, {chain_rounds} rounds, {stalled} with no new work, {} up tokens); no further row opens",
-                            pearl_cost::tokens(chain_up.min(u64::from(u32::MAX)) as u32)
-                        ),
-                    );
-                }
-            } else if hit_ceiling && commit_row {
-                let _ = self.noticed(
-                    id,
-                    rounds,
-                    format!(
-                        "round ceiling {round_hard} reached; a commit row runs a short hand-off and opens no row after it"
-                    ),
-                );
-            }
-            self.queue.complete(id, said)?;
-            return Ok(RowStep::Ran(id));
+        let oneshot = self.row_oneshot.is_some();
+        if let Some(tools) = self.tools.as_mut() {
+            tools.set_session(session);
+            tools.set_oneshot(oneshot);
+            tools.set_turn(0);
+            tools.for_row(self.queue.clone(), id);
         }
+        if self.row_oneshot.is_some() {
+            self.run_oneshot_row(id, &title, row_root.as_deref())
+                .await?;
+        } else {
+            self.run_normal_row(id, &title, row_root.as_deref()).await?;
+        }
+        Ok(RowStep::Ran(id))
     }
 
     /// A row that only commits work already in the tree: the Pearl-opened
     /// commit row for another row's uncommitted paths (`commit_of`), or the
     /// resolve row that commits a staged merge (`commit_only`). They share the
     /// short hand, the lowered effort and the commit-only prompt.
-    fn is_commit_handoff(&self, id: NodeId) -> bool {
+    pub(crate) fn is_commit_handoff(&self, id: NodeId) -> bool {
         self.queue
             .get(id)
             .is_some_and(|n| n.commit_of.is_some() || n.commit_only)
     }
 
     /// Whether this row answers its own questions instead of stopping for a
-    /// human. A oneshot row has no human by contract, and aggressive mode is
-    /// meant to run like YOLO: it decides from what it has and keeps going.
-    fn runs_without_a_human(&self) -> bool {
-        self.row_oneshot.is_some() || self.settings.flow() == pearl_settings::Flow::Aggressive
+    /// human. A oneshot row has no human by contract; every other row may ask.
+    pub(crate) fn runs_without_a_human(&self) -> bool {
+        self.row_oneshot.is_some()
     }
 
     /// Put the task in front of the human and wait for their answer.
@@ -2983,7 +1800,12 @@ impl<P: Provider + Sync> Runner<P> {
     /// as the human's next message, so the model reads it where a person would
     /// put it. A task taken away, finished or failed while the question stands
     /// ends the wait -- a question nobody can answer is not a reason to hang.
-    async fn wait_for_human(&mut self, id: NodeId, question: &str, note: &str) -> String {
+    pub(crate) async fn wait_for_human(
+        &mut self,
+        id: NodeId,
+        question: &str,
+        note: &str,
+    ) -> String {
         let _ = self.queue.note(id, note);
         if let Err(e) = self.queue.ask(id, question) {
             return format!("ask: {e}");
@@ -3020,7 +1842,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// reads it from the record rather than being told it twice. A task whose
     /// state has moved on drains nothing: the words stay on the row for
     /// whoever picks the work up next.
-    fn read_steering(&mut self, id: NodeId) -> Result<Vec<ChatMessage>, RunnerError> {
+    pub(crate) fn read_steering(&mut self, id: NodeId) -> Result<Vec<ChatMessage>, RunnerError> {
         let mut read = Vec::new();
         let mut asking = self.asking.take();
         let known = self.images_logged.get(&id).cloned().unwrap_or_default();
@@ -3079,7 +1901,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// it takes to read a question -- and the answer that came later arrived
     /// at a row no loop was standing on. The human answered, the row said it
     /// was running, and the round never moved again.
-    fn halted(&self, id: NodeId) -> bool {
+    pub(crate) fn halted(&self, id: NodeId) -> bool {
         !matches!(
             self.queue.get(id).map(|node| node.state),
             Some(NodeState::Running | NodeState::AwaitingInput)
@@ -3121,8 +1943,8 @@ impl<P: Provider + Sync> Runner<P> {
 /// The bill for a round that ended in words carries the first sentence of
 /// those words, not just the word `answer`. The whole answer is drawn below
 /// the bills, but a reader scanning the rounds cannot tell one answer from
-/// another when every one of them says `answer`. The offered moves are not
-/// part of the answer, and a round with no words still says only `answer`.
+/// another when every one of them says `answer`. A round with no words still
+/// says only `answer`.
 /// The pane knows the width and fits the note to it, so the loop does not cut
 /// the sentence short.
 fn answer_note(content: &str) -> String {
@@ -3132,91 +1954,10 @@ fn answer_note(content: &str) -> String {
     }
 }
 
-/// Predict the next round from the previous one and the measured growth of
-/// the view. A steady prefix re-sends its whole prompt from cache, so the
-/// predicted cached half is the previous billed prompt; a fold or a fresh page
-/// starts the cache cold. The estimate is written to the bill beside it.
-/// The part of every request that does not change when old history is
-/// folded: the system statement and the tool schemas. After a fold the cache
-/// can still serve this much; predicting zero was needlessly pessimistic.
-fn static_prefix_tokens(
-    messages: &[ChatMessage],
-    specs: &[pearl_provider::ToolSpec],
-    meter: &Meter,
-) -> u32 {
-    let system = messages
-        .first()
-        .filter(|m| m.role == Role::System)
-        .map(|m| meter.tokens(&m.content))
-        .unwrap_or(0);
-    let tools = specs.iter().fold(0u32, |sum, spec| {
-        let args = serde_json::to_string(&spec.parameters).unwrap_or_default();
-        sum.saturating_add(meter.tokens(&spec.name))
-            .saturating_add(meter.tokens(&spec.description))
-            .saturating_add(meter.tokens(&args))
-    });
-    system.saturating_add(tools)
-}
-
-fn predict_estimate(
-    bills: &[pearl_cost::Bill],
-    view: u32,
-    previous_view: u32,
-    cache_reset: bool,
-    closing: bool,
-    static_prefix: u32,
-) -> pearl_cost::Estimate {
-    let Some(previous) = bills.last() else {
-        return pearl_cost::Estimate {
-            up: view,
-            down: 300,
-            ms: 2_000,
-            ..Default::default()
-        };
-    };
-    let ratio = if previous_view > 0 {
-        f64::from(previous.cost.up) / f64::from(previous_view)
-    } else {
-        1.0
-    };
-    let up = (f64::from(view) * ratio).round() as u32;
-    let cached = if cache_reset {
-        static_prefix.min(up)
-    } else {
-        previous.cost.up.min(up)
-    };
-    let recent: Vec<&pearl_cost::Bill> = bills.iter().rev().take(5).collect();
-    let mut downs: Vec<u32> = recent.iter().map(|b| b.cost.down).collect();
-    let mut times: Vec<u64> = recent.iter().map(|b| b.cost.ms).collect();
-    downs.sort_unstable();
-    times.sort_unstable();
-    let median_down = downs[downs.len() / 2];
-    let median_ms = times[times.len() / 2];
-    let avg_down = downs.iter().map(|&n| u64::from(n)).sum::<u64>() / downs.len() as u64;
-    let avg_ms = times.iter().sum::<u64>() / times.len() as u64;
-    let max_down = *downs.last().unwrap_or(&0);
-    let max_ms = *times.last().unwrap_or(&0);
-    let (down, ms) = if closing {
-        (
-            (avg_down * 3)
-                .max(u64::from(max_down) * 2)
-                .min(u64::from(u32::MAX)) as u32,
-            (avg_ms * 2).max(max_ms + max_ms / 2),
-        )
-    } else {
-        (median_down, median_ms)
-    };
-    pearl_cost::Estimate {
-        up,
-        cached,
-        down,
-        ms,
-    }
-}
 /// Whether a provider failure is worth another request. A refusal the
 /// endpoint meant (bad request, auth, context overflow, thinking dialect) is
 /// not; a lost connection, timeout, rate limit or server fault is.
-fn retryable_provider_error(error: &ProviderError) -> bool {
+pub(crate) fn retryable_provider_error(error: &ProviderError) -> bool {
     match error {
         ProviderError::Transport(_) | ProviderError::EmptyResponse => true,
         ProviderError::Refused { status, kind, .. } => {
@@ -3233,9 +1974,9 @@ fn retryable_provider_error(error: &ProviderError) -> bool {
 
 /// What one message weighs on the wire, in the meter's scale: its text, the
 /// JSON of the tool calls it carries, and its pictures. Weighing the same count
-/// `learn` calibrates against means the fold point, the status line and the
-/// provider's bill all speak in one unit.
-fn wire_tokens(message: &ChatMessage, meter: &Meter) -> u32 {
+/// `learn` calibrates against means the compression threshold, the status line
+/// and the provider's bill all speak in one unit.
+pub(crate) fn wire_tokens(message: &ChatMessage, meter: &Meter) -> u32 {
     let mut n = meter.tokens(&message.content);
     if !message.tool_calls.is_empty() {
         let calls = serde_json::to_string(&message.tool_calls).unwrap_or_default();
@@ -3248,273 +1989,13 @@ fn wire_tokens(message: &ChatMessage, meter: &Meter) -> u32 {
 }
 
 /// The wire weight of a whole request, in the meter's scale.
-fn wire_total(messages: &[ChatMessage], meter: &Meter) -> u32 {
+pub(crate) fn wire_total(messages: &[ChatMessage], meter: &Meter) -> u32 {
     messages
         .iter()
         .fold(0u32, |n, m| n.saturating_add(wire_tokens(m, meter)))
 }
 
-/// The wire weight of one logged entry: content, calls and pictures, in the
-/// meter's scale. Mirrors `wire_tokens` on the log side of the seam.
-fn entry_tokens(entry: &Entry, meter: &Meter) -> u32 {
-    let words = entry
-        .weighed()
-        .fold(0u32, |n, text| n.saturating_add(meter.tokens(text)));
-    words.saturating_add(entry.image_tokens())
-}
-
-/// What this task already read or searched, keyed to the log entry that
-/// answered it, so a repeat answers with that seq instead of the same bytes.
-#[derive(Default)]
-struct RepeatMemory {
-    root: Option<PathBuf>,
-    reads: HashMap<String, Vec<(usize, usize, u64)>>,
-    searches: HashMap<String, u64>,
-}
-
-impl RepeatMemory {
-    fn key(&self, path: &str, walked: &[String]) -> String {
-        read_path_key(path, self.root.as_deref(), walked)
-    }
-
-    /// A write stales every earlier read of that path, and every search.
-    /// `None` stands for a shell command that may have touched anything.
-    fn wrote(&mut self, path: Option<&str>) {
-        match path {
-            Some(path) => {
-                self.reads.remove(&self.key(path, &[]));
-            }
-            None => self.reads.clear(),
-        }
-        self.searches.clear();
-    }
-
-    /// Records the log entry that answered the lines `from..=to` of `key`.
-    fn remember(&mut self, key: String, (from, to, seq): (usize, usize, u64)) {
-        self.reads.entry(key).or_default().push((from, to, seq));
-    }
-
-    /// The log entry whose read already covers `from..=to`, if one does.
-    fn covers(&self, key: &str, from: usize, to: usize) -> Option<u64> {
-        self.reads
-            .get(key)?
-            .iter()
-            .filter(|(first, last, _)| *first <= from && *last >= to)
-            .min_by_key(|(first, last, _)| last.saturating_sub(*first))
-            .map(|(_, _, seq)| *seq)
-    }
-
-    fn searched(&self, args: &Value) -> Option<u64> {
-        self.searches.get(&search_key(args)?).copied()
-    }
-
-    fn searched_at(&mut self, args: &Value, seq: u64) {
-        if let Some(key) = search_key(args) {
-            self.searches.insert(key, seq);
-        }
-    }
-}
-
-/// The identity of a search call: the same pattern, path, glob and case
-/// setting asks the same question and deserves the same entry back.
-fn search_key(args: &Value) -> Option<String> {
-    let text = args
-        .get("text")
-        .or_else(|| args.get("pattern"))
-        .and_then(Value::as_str)?;
-    let path = args.get("path").and_then(Value::as_str).unwrap_or("");
-    let glob = args.get("glob").and_then(Value::as_str).unwrap_or("");
-    let ignore = args
-        .get("ignore_case")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    Some(format!(
-        "{text}\u{001f}{path}\u{001f}{glob}\u{001f}{ignore}"
-    ))
-}
-
-/// Replace long provider call ids with short deterministic ones for the wire.
-///
-/// The ordering is the message order, so the same history always maps to the
-/// same ids and the cached prefix stays intact round after round. The log and
-/// the tool-result index keep the provider's original ids; only the bytes sent
-/// upstream shrink. A call and its result always receive the same name.
-fn shorten_call_ids(messages: &mut [ChatMessage]) {
-    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for message in messages.iter() {
-        for call in &message.tool_calls {
-            used.insert(call.id.clone());
-        }
-        if let Some(id) = &message.tool_call_id {
-            used.insert(id.clone());
-        }
-    }
-    let long = |id: &str| id.chars().count() > 8;
-    if !messages.iter().any(|message| {
-        message.tool_calls.iter().any(|call| long(&call.id))
-            || message.tool_call_id.as_deref().is_some_and(long)
-    }) {
-        return;
-    }
-    let mut map: HashMap<String, String> = HashMap::new();
-    let mut next = 1usize;
-    let mut fresh = |id: &str, map: &mut HashMap<String, String>| -> String {
-        if let Some(short) = map.get(id) {
-            return short.clone();
-        }
-        let mut candidate = format!("c{next}");
-        next += 1;
-        while used.contains(&candidate) {
-            candidate = format!("c{next}");
-            next += 1;
-        }
-        used.insert(candidate.clone());
-        map.insert(id.to_string(), candidate.clone());
-        candidate
-    };
-    for message in messages.iter_mut() {
-        for call in &mut message.tool_calls {
-            if long(&call.id) {
-                call.id = fresh(&call.id, &mut map);
-            }
-        }
-        if let Some(id) = message.tool_call_id.clone()
-            && long(&id)
-        {
-            message.tool_call_id = Some(fresh(&id, &mut map));
-        }
-    }
-}
-
-#[cfg(test)]
-fn fold_request(
-    messages: &[ChatMessage],
-    point: u32,
-    keep: usize,
-    seqs: &HashMap<String, u64>,
-    meter: &Meter,
-) -> (Vec<ChatMessage>, pearl_context::Folded) {
-    let (out, folded, _) = fold_request_weighed(messages, point, keep, seqs, meter);
-    (out, folded)
-}
-
-/// Fold the wire copy and carry its final weight back, so the caller does not
-/// walk the whole conversation a second time just to learn how big the request
-/// it is about to send became.
-fn fold_request_weighed(
-    messages: &[ChatMessage],
-    point: u32,
-    keep: usize,
-    seqs: &HashMap<String, u64>,
-    meter: &Meter,
-) -> (Vec<ChatMessage>, pearl_context::Folded, u32) {
-    let before = wire_total(messages, meter);
-    if before <= point {
-        return (messages.to_vec(), pearl_context::Folded::default(), before);
-    }
-    let mut out = messages.to_vec();
-    let rule = Fold::new(keep, RESULT_STEP).metered(*meter);
-    let mut folded_at: Vec<usize> = Vec::new();
-    let folded = fold_results_at(
-        &mut out,
-        |m| {
-            (m.role == Role::Tool).then(|| {
-                let seq = m
-                    .tool_call_id
-                    .as_ref()
-                    .and_then(|call| seqs.get(call).copied());
-                (seq, m.content.as_str())
-            })
-        },
-        |m| &mut m.content,
-        &rule,
-        |at| folded_at.push(at),
-    );
-    if !folded_at.is_empty() {
-        // A folded result's call still rides in the assistant message above
-        // it. The id and name keep the pair valid, and the arguments -- often
-        // the largest bytes on the wire after a long command -- belong to the
-        // output that just became a stub. Blanking them in the same step keeps
-        // the seam stable and leaves no torn call/result pair. The fold told
-        // us exactly which results it stubbed, so there is no need to compare
-        // every result string against its copy to find them again.
-        let mut folded_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for at in folded_at {
-            if let Some(id) = &out[at].tool_call_id {
-                folded_ids.insert(id.clone());
-            }
-        }
-        for message in &mut out {
-            for call in &mut message.tool_calls {
-                if folded_ids.contains(&call.id) {
-                    call.function.arguments = String::from("{}");
-                }
-            }
-        }
-    }
-    let weight = if folded.folded > 0 {
-        wire_total(&out, meter)
-    } else {
-        before
-    };
-    (out, folded, weight)
-}
-
-/// Drop the oldest whole exchanges from a refused request until it fits the
-/// fold point. The first request and the system statement stay, and an
-/// assistant's tool calls leave together with their results so the endpoint
-/// never receives a torn pair.
-fn trim_to_fold(messages: &mut Vec<ChatMessage>, fold: u32, meter: &Meter) -> usize {
-    let weigh = |m: &ChatMessage| wire_tokens(m, meter);
-    let has_system = messages.first().is_some_and(|m| m.role == Role::System);
-    let keep_first = if has_system {
-        messages
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
-            .map(|(i, _)| i)
-    } else {
-        messages
-            .iter()
-            .enumerate()
-            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
-            .map(|(i, _)| i)
-    };
-    let mut dropped = 0usize;
-    loop {
-        let total: u32 = messages.iter().map(weigh).sum();
-        if total <= fold || messages.len() <= 3 {
-            break;
-        }
-        let start = if has_system {
-            if keep_first == Some(1) { 2 } else { 1 }
-        } else if keep_first == Some(0) {
-            1
-        } else {
-            0
-        };
-        if start >= messages.len() {
-            break;
-        }
-        let mut end = start + 1;
-        if messages[start].role == Role::Assistant && !messages[start].tool_calls.is_empty() {
-            while end < messages.len() && messages[end].role == Role::Tool {
-                end += 1;
-            }
-        } else if messages[start].role == Role::Tool {
-            end = start + 1;
-        }
-        messages.drain(start..end);
-        dropped += 1;
-    }
-    dropped
-}
-
-/// The one line a round's thinking is named by on the screen: its first
-/// sentence that carries a word, pressed to one line so no note breaks the
-/// report's rows, and clipped so one thought cannot fill a page.
-fn thought_title(text: &str) -> Option<String> {
+pub(crate) fn thought_title(text: &str) -> Option<String> {
     const TITLE_WORD: usize = 100;
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let bare = line.trim_matches('*').trim();
@@ -3531,7 +2012,7 @@ fn thought_title(text: &str) -> Option<String> {
 /// What a round said and asked for, before its tools answer: the words that
 /// came beside the calls and the calls themselves, as the wire wrote them.
 /// A round that answered without calling anything has no turns.
-fn round_turns(completion: &Completion, root: Option<&Path>) -> Vec<pearl_cost::Turn> {
+pub(crate) fn round_turns(completion: &Completion, root: Option<&Path>) -> Vec<pearl_cost::Turn> {
     if !completion.wants_tools() {
         return Vec::new();
     }
@@ -3554,7 +2035,7 @@ fn round_turns(completion: &Completion, root: Option<&Path>) -> Vec<pearl_cost::
         .collect()
 }
 
-fn work(completion: &Completion, root: Option<&Path>) -> String {
+pub(crate) fn work(completion: &Completion, root: Option<&Path>) -> String {
     if !completion.wants_tools() {
         return answer_note(&completion.content);
     }
@@ -3601,7 +2082,10 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
 /// this launch does not write files`. Both are the same kind of news as far as
 /// a reader of the record is concerned, and both ride on the round's own bill.
 /// A round that worked says nothing.
-fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_cost::RoundOutcome> {
+pub(crate) fn outcome_of(
+    tool: &str,
+    output: &pearl_tools::ToolOutput,
+) -> Option<pearl_cost::RoundOutcome> {
     if !output.is_error {
         return None;
     }
@@ -3615,7 +2099,7 @@ fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_cost
 
 /// The number the shell printed as its own answer: `exit 101`, or `exit 127:
 /// the loader could not start it`.
-fn exit_code_of(content: &str) -> Option<i32> {
+pub(crate) fn exit_code_of(content: &str) -> Option<i32> {
     let head = content.lines().next().unwrap_or_default();
     let head = match head.strip_prefix("[op ") {
         Some(tail) => tail.split_once("] ").map_or(head, |(_, rest)| rest),
@@ -3631,7 +2115,7 @@ fn exit_code_of(content: &str) -> Option<i32> {
 
 /// One call as the row has room for it: its first line, cut at `limit`
 /// characters with a `…` where the rest went.
-fn clip_said(said: &str, limit: usize) -> String {
+pub(crate) fn clip_said(said: &str, limit: usize) -> String {
     let line = said.lines().next().unwrap_or_default().trim();
     match line.char_indices().nth(limit) {
         Some((at, _)) => format!("{}…", line[..at].trim_end()),
@@ -3639,7 +2123,7 @@ fn clip_said(said: &str, limit: usize) -> String {
     }
 }
 
-fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
+pub(crate) fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
     const TELLING: [&str; 5] = ["command", "text", "path", "pattern", "query"];
     let range = match (
         args.get("offset").and_then(Value::as_u64),
@@ -3675,7 +2159,7 @@ fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
 }
 
 /// The filesystem-safe slug a line's worktree uses, derived from its name.
-fn line_slug(name: &str) -> String {
+pub(crate) fn line_slug(name: &str) -> String {
     let slug: String = name
         .chars()
         .map(|c| {
@@ -3770,139 +2254,6 @@ fn last_name(path: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod last_name_tests {
-    use super::last_name;
-
-    #[test]
-    fn the_last_name_of_a_path_ignores_trailing_separators() {
-        assert_eq!(last_name("/work/repo/"), "repo");
-        assert_eq!(last_name("/"), "");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_windows_path_ends_at_either_separator() {
-        assert_eq!(last_name(r"C:\work\repo"), "repo");
-        assert_eq!(last_name(r"C:\work\repo\\"), "repo");
-        assert_eq!(last_name("C:/work/repo/"), "repo");
-    }
-}
-
-#[cfg(test)]
-mod row_state_tests {
-    use super::*;
-
-    struct Quiet;
-
-    impl Provider for Quiet {
-        async fn stream(
-            &self,
-            _request: CompletionRequest,
-            _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
-        ) -> Result<Completion, ProviderError> {
-            Ok(Completion::text("ok", "mock"))
-        }
-    }
-
-    #[test]
-    fn given_a_settled_row_when_it_closes_then_its_per_row_runner_state_is_forgotten() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-        let queue = Queue::new();
-        let (id, _) = queue.append("task");
-        queue.start(id).unwrap();
-        queue.complete(id, "answer").unwrap();
-        let mut runner = Runner::new(queue.clone(), Quiet, store, "mock");
-        runner.spend_told.insert(id, 2);
-        runner.cache.entry(id).or_default().after_fold();
-        runner
-            .images_logged
-            .entry(id)
-            .or_default()
-            .insert((String::from("shot"), 1));
-
-        runner.close_the_row(id).unwrap();
-
-        assert!(runner.spend_told.is_empty());
-        assert!(runner.cache.is_empty());
-        assert!(runner.images_logged.is_empty());
-        assert!(queue.handover_of(id).is_some());
-    }
-
-    #[test]
-    fn given_a_worktree_of_the_same_tree_when_a_row_asks_for_its_contract_then_the_words_are_not_said_twice()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let launch = dir.path().join("repo");
-        let worktree = launch.join(".pearl-line-1");
-        std::fs::create_dir_all(&worktree).unwrap();
-        std::fs::write(launch.join("AGENTS.md"), "same words").unwrap();
-        std::fs::write(worktree.join("AGENTS.md"), "same words").unwrap();
-        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-        let mut runner = Runner::new(Queue::new(), Quiet, store, "mock")
-            .with_tools(&launch, Policy::WorkspaceWrite);
-
-        let note = runner.row_contract(&worktree);
-
-        assert!(
-            note.is_empty(),
-            "a worktree of the launch tree paid for the same words twice: {note}"
-        );
-    }
-
-    #[test]
-    fn given_a_nested_checkout_with_its_own_words_when_a_row_asks_for_its_contract_then_only_its_words_are_said()
-     {
-        let dir = tempfile::tempdir().unwrap();
-        let launch = dir.path().join("super");
-        let sub = launch.join("pkg");
-        std::fs::create_dir_all(sub.join(".git")).unwrap();
-        std::fs::write(launch.join("AGENTS.md"), "super words").unwrap();
-        std::fs::write(sub.join("AGENTS.md"), "sub words").unwrap();
-        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-        let mut runner = Runner::new(Queue::new(), Quiet, store, "mock")
-            .with_tools(&launch, Policy::WorkspaceWrite);
-
-        let note = runner.row_contract(&sub);
-
-        assert!(
-            note.contains("sub words"),
-            "the nested checkout's own words never reached the row: {note}"
-        );
-        assert!(
-            !note.contains("super words"),
-            "the row carried a tree it does not work in: {note}"
-        );
-        assert_eq!(
-            note.matches("sub words").count(),
-            1,
-            "the nested checkout's words were said more than once: {note}"
-        );
-    }
-
-    #[test]
-    fn given_a_withdrawn_row_when_the_runner_closes_it_then_its_state_is_forgotten() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-        let queue = Queue::new();
-        let (id, _) = queue.append("task");
-        queue.start(id).unwrap();
-        queue.complete(id, "answer").unwrap();
-        queue.withdraw(id).unwrap();
-        let mut runner = Runner::new(queue, Quiet, store, "mock");
-        runner.spend_told.insert(id, 2);
-        runner.cache.entry(id).or_default().after_fold();
-        runner.images_logged.entry(id).or_default();
-
-        runner.close_the_row(id).unwrap();
-
-        assert!(runner.spend_told.is_empty());
-        assert!(runner.cache.is_empty());
-        assert!(runner.images_logged.is_empty());
-    }
-}
-
 impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
     type Error = RunnerError;
 
@@ -3912,8 +2263,8 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
         self.queue.coordinate_dispatches();
         match &self.claims {
             Some(claims) => {
-                // The human can lower or raise the lane count while the
-                // work runs; the gate reads the live setting every poll.
+                // The human can lower or raise the lane count while the work
+                // runs; the gate reads the live setting every poll.
                 claims.set_limit(self.settings.lanes());
                 claims.has_free(&self.queue)
             }
@@ -3933,460 +2284,21 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
 }
 
 #[cfg(test)]
-mod wire_weight_tests {
-    use super::*;
-    use pearl_provider::{Function, ToolSpec};
-    use serde_json::json;
-
-    fn call_with_arguments(id: &str, argument_bytes: usize) -> ToolCall {
-        ToolCall {
-            id: id.to_string(),
-            kind: String::from("function"),
-            function: Function {
-                name: String::from("workspace"),
-                arguments: format!("{{\"input\":\"{}\"}}", "x".repeat(argument_bytes)),
-            },
-        }
-    }
-
-    fn meter_at(weight: f64) -> Meter {
-        let mut meter = Meter::new();
-        meter.observe(2_000, (2_000.0 * weight).round() as u32);
-        assert!((meter.weight() - weight).abs() < 1e-9);
-        meter
-    }
+mod last_name_tests {
+    use super::last_name;
 
     #[test]
-    fn given_long_call_ids_when_the_request_is_shortened_twice_then_the_prefix_is_stable() {
-        let call = |id: &str| ToolCall {
-            id: id.into(),
-            kind: "function".into(),
-            function: Function {
-                name: "read".into(),
-                arguments: "{}".into(),
-            },
-        };
-        let mut messages = vec![
-            ChatMessage::assistant_calls(vec![call("call_00_rlRl35Eq3f1UD38cey9k0591")]),
-            ChatMessage::tool_result("call_00_rlRl35Eq3f1UD38cey9k0591", "alpha"),
-        ];
-        shorten_call_ids(&mut messages);
-        let first_call = messages[0].tool_calls[0].id.clone();
-        assert!(first_call.chars().count() <= 8, "{first_call}");
-        assert_eq!(
-            messages[1].tool_call_id.as_deref(),
-            Some(first_call.as_str())
-        );
-
-        messages.extend([
-            ChatMessage::assistant_calls(vec![call("call_01_ANMwWELvdksV2NcPRIWS7044")]),
-            ChatMessage::tool_result("call_01_ANMwWELvdksV2NcPRIWS7044", "beta"),
-        ]);
-        shorten_call_ids(&mut messages);
-        assert_eq!(messages[0].tool_calls[0].id, first_call);
-        assert_eq!(
-            messages[1].tool_call_id.as_deref(),
-            Some(first_call.as_str())
-        );
-        assert_eq!(
-            messages[2].tool_calls[0].id,
-            messages[3].tool_call_id.clone().unwrap()
-        );
-        assert_ne!(messages[2].tool_calls[0].id, messages[0].tool_calls[0].id);
+    fn the_last_name_of_a_path_ignores_trailing_separators() {
+        assert_eq!(last_name("/work/repo/"), "repo");
+        assert_eq!(last_name("/"), "");
     }
 
+    #[cfg(windows)]
     #[test]
-    fn given_read_spans_when_a_range_is_covered_then_the_original_seq_is_found() {
-        let mut memory = RepeatMemory::default();
-        let key = memory.key("a.rs", &[]);
-        for (start, end, seq) in [(1, 100, 11), (40, 60, 12)] {
-            memory.remember(key.clone(), (start, end, seq));
-        }
-        assert_eq!(memory.covers(&key, 10, 40), Some(11));
-        assert_eq!(memory.covers(&key, 45, 55), Some(12));
-        assert_eq!(memory.covers(&key, 90, 120), None);
-        memory.wrote(Some("a.rs"));
-        assert_eq!(memory.covers(&key, 10, 40), None);
-    }
-
-    #[test]
-    fn given_the_same_search_when_it_is_keyed_then_the_answer_is_the_same_key() {
-        let a = search_key(&json!({"text": "fn main", "path": "src", "glob": "*.rs"}));
-        let b = search_key(&json!({"text": "fn main", "path": "src", "glob": "*.rs"}));
-        let c = search_key(
-            &json!({"text": "fn main", "path": "src", "glob": "*.rs", "ignore_case": true}),
-        );
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-    }
-
-    #[test]
-    fn given_a_pattern_alias_when_a_search_is_keyed_then_it_matches_the_text_key() {
-        let alias = search_key(&json!({"pattern": "fn main", "path": "src", "glob": "*.rs"}));
-        let text = search_key(&json!({"text": "fn main", "path": "src", "glob": "*.rs"}));
-        assert_eq!(alias, text);
-    }
-
-    #[test]
-    fn given_reasoning_on_a_tool_call_turn_when_pairs_are_normalized_then_it_survives() {
-        let message = ChatMessage::assistant_calls(vec![call_with_arguments("call-1", 4)])
-            .with_reasoning("the model thought this through");
-        let out = normalize_tool_pairs(vec![message, ChatMessage::tool_result("call-1", "done")]);
-
-        assert_eq!(
-            out[0].reasoning_content.as_deref(),
-            Some("the model thought this through"),
-            "normalization dropped reasoning_content and broke DeepSeek replay"
-        );
-    }
-
-    #[test]
-    fn given_tool_calls_when_a_message_is_weighed_then_its_calls_count_too() {
-        let meter = Meter::new();
-        let calls = vec![call_with_arguments("call-1", 4_000)];
-        let message = ChatMessage::assistant_calls(calls.clone());
-        let calls_json = serde_json::to_string(&calls).unwrap();
-
-        assert_eq!(wire_tokens(&message, &meter), meter.tokens(&calls_json));
-        assert!(wire_tokens(&message, &meter) > 0);
-    }
-
-    #[test]
-    fn given_a_conversation_pushed_over_only_by_its_calls_when_folded_then_the_old_results_fold() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-            ChatMessage::assistant_calls(vec![call_with_arguments("call-1", 20_000)]),
-        ];
-        for n in 0..12 {
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let content_only: u32 = messages.iter().map(|m| meter.tokens(&m.content)).sum();
-        let point = content_only + 1;
-        assert!(wire_total(&messages, &meter) > point);
-
-        let (folded_messages, folded) = fold_request(
-            &messages,
-            point,
-            pearl_context::KEEP_RESULTS,
-            &HashMap::new(),
-            &meter,
-        );
-
-        assert_eq!(folded.folded, 8);
-        assert_eq!(
-            folded_messages
-                .iter()
-                .filter(|m| m.content.starts_with("[folded:"))
-                .count(),
-            8
-        );
-    }
-
-    #[test]
-    fn given_a_folded_request_when_weighed_then_the_carried_weight_matches_what_is_sent() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-        ];
-        for n in 0..12 {
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let point = wire_total(&messages, &meter) / 2;
-        let (out, folded, weight) = fold_request_weighed(
-            &messages,
-            point,
-            pearl_context::KEEP_RESULTS,
-            &HashMap::new(),
-            &meter,
-        );
-
-        assert!(folded.folded > 0, "the over-point request did not fold");
-        assert!(
-            weight < wire_total(&messages, &meter),
-            "the folded weight did not shrink"
-        );
-        assert_eq!(
-            weight,
-            wire_total(&out, &meter),
-            "the carried weight was not the sent one"
-        );
-    }
-
-    #[test]
-    fn given_paired_calls_when_their_results_fold_then_the_arguments_go_with_them() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-        ];
-        for n in 0..12 {
-            messages.push(ChatMessage::assistant_calls(vec![call_with_arguments(
-                &format!("call-{n}"),
-                500,
-            )]));
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let content_only: u32 = messages.iter().map(|m| meter.tokens(&m.content)).sum();
-        let point = content_only + 1;
-        assert!(wire_total(&messages, &meter) > point);
-
-        let (out, folded) = fold_request(
-            &messages,
-            point,
-            pearl_context::KEEP_RESULTS,
-            &HashMap::new(),
-            &meter,
-        );
-
-        assert_eq!(folded.folded, 8);
-        let calls: Vec<&ToolCall> = out.iter().flat_map(|m| m.tool_calls.iter()).collect();
-        assert_eq!(calls.len(), 12, "every call keeps its place in the pair");
-        assert!(
-            calls[..8]
-                .iter()
-                .all(|call| call.function.arguments == "{}")
-        );
-        assert!(
-            calls[8..]
-                .iter()
-                .all(|call| call.function.arguments != "{}")
-        );
-        assert!(
-            calls
-                .iter()
-                .all(|call| call.kind == "function" && call.function.name == "workspace")
-        );
-    }
-
-    #[test]
-    fn given_a_larger_ttl_when_the_history_folds_then_fewer_results_are_stubbed() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-        ];
-        for n in 0..40 {
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let point = wire_total(&messages, &meter) / 4;
-
-        let (_, short) = fold_request(&messages, point, 4, &HashMap::new(), &meter);
-        let (_, long) = fold_request(&messages, point, 16, &HashMap::new(), &meter);
-
-        assert_eq!(short.whole, 8, "four kept plus the step remainder");
-        assert_eq!(long.whole, 16);
-        assert!(
-            short.folded > long.folded,
-            "a shorter ttl did not fold more: {} vs {}",
-            short.folded,
-            long.folded
-        );
-    }
-
-    #[test]
-    fn given_a_calibrated_meter_when_results_fold_then_the_carried_weight_uses_it() {
-        let plain = Meter::new();
-        let meter = meter_at(2.0);
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-        ];
-        for n in 0..12 {
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let point = wire_total(&messages, &meter) / 2;
-
-        let (_, folded) = fold_request(
-            &messages,
-            point,
-            pearl_context::KEEP_RESULTS,
-            &HashMap::new(),
-            &meter,
-        );
-
-        // The kept tail is `whole`, not `keep`: the seam moves in whole steps
-        // of RESULT_STEP, so some kept outputs sit above the fold line.
-        let plain_carried: u32 = messages
-            .iter()
-            .rev()
-            .filter(|m| m.role == Role::Tool)
-            .take(folded.whole)
-            .map(|m| plain.tokens(&m.content))
-            .sum();
-        let meter_carried: u32 = messages
-            .iter()
-            .rev()
-            .filter(|m| m.role == Role::Tool)
-            .take(folded.whole)
-            .map(|m| meter.tokens(&m.content))
-            .sum();
-
-        assert_eq!(folded.folded, 8);
-        assert_eq!(folded.whole, 4);
-        assert_eq!(folded.carried, meter_carried);
-        assert!(folded.carried > plain_carried);
-    }
-
-    #[test]
-    fn given_a_call_heavy_assistant_when_trimmed_then_the_call_and_its_result_leave_together() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "task"),
-            ChatMessage::assistant_calls(vec![call_with_arguments("call-1", 20_000)]),
-            ChatMessage::tool_result("call-1", "result"),
-        ];
-
-        let dropped = trim_to_fold(&mut messages, 100, &meter);
-
-        assert_eq!(dropped, 1);
-        assert_eq!(messages.len(), 2);
-        assert!(messages.iter().all(|m| m.tool_calls.is_empty()));
-        assert!(messages.iter().all(|m| m.role != Role::Tool));
-    }
-
-    #[test]
-    fn given_the_same_content_and_calls_when_weighed_as_message_and_entry_then_the_counts_match() {
-        let meter = meter_at(1.5);
-        let calls = vec![call_with_arguments("call-1", 3_000)];
-        let calls_json = serde_json::to_string(&calls).unwrap();
-        let message = ChatMessage::assistant_calls(calls.clone());
-        let mut entry = Entry::new(7, EntryRole::Assistant, "");
-        entry.calls = Some(calls_json);
-
-        assert_eq!(wire_tokens(&message, &meter), entry_tokens(&entry, &meter));
-        assert_eq!(
-            wire_total(std::slice::from_ref(&message), &meter),
-            entry_tokens(&entry, &meter)
-        );
-    }
-
-    #[test]
-    fn given_a_calibrated_meter_when_the_static_prefix_is_weighed_then_the_meter_scales_it() {
-        let plain = Meter::new();
-        let meter = meter_at(2.0);
-        let messages = vec![ChatMessage::new(Role::System, "you are an agent")];
-        let specs = vec![ToolSpec::new(
-            "read",
-            "read a file from the workspace",
-            json!({"type": "object", "properties": {"path": {"type": "string"}}}),
-        )];
-
-        let raw = static_prefix_tokens(&messages, &specs, &plain);
-        let scaled = static_prefix_tokens(&messages, &specs, &meter);
-
-        assert_eq!(scaled, raw * 2);
-    }
-
-    #[test]
-    fn given_entry_numbers_when_results_fold_then_each_stub_names_its_seq() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-        ];
-        for n in 0..12 {
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let seqs: HashMap<String, u64> = (0..12)
-            .map(|n| (format!("call-{n}"), 100 + n as u64))
-            .collect();
-        let point = wire_total(&messages, &meter) / 2;
-
-        let (out, folded) =
-            fold_request(&messages, point, pearl_context::KEEP_RESULTS, &seqs, &meter);
-
-        assert_eq!(folded.folded, 8);
-        for n in 0..8usize {
-            let stub = &out[2 + n].content;
-            assert!(
-                stub.starts_with("[folded:"),
-                "result {n} did not fold: {stub}"
-            );
-            assert!(
-                stub.contains(&format!("[seq {}]", 100 + n)),
-                "result {n} lost its entry number: {stub}"
-            );
-        }
-        assert!(!out[10].content.contains("[seq"));
-    }
-
-    #[test]
-    fn given_a_retrieved_output_when_it_ages_out_again_then_its_stub_keeps_the_number() {
-        let meter = Meter::new();
-        let mut messages = vec![
-            ChatMessage::new(Role::System, "system"),
-            ChatMessage::new(Role::User, "run the work"),
-        ];
-        for n in 0..12 {
-            messages.push(ChatMessage::tool_result(
-                format!("call-{n}"),
-                format!("result {n}: {}", "y".repeat(1_000)),
-            ));
-        }
-        let seqs: HashMap<String, u64> = (0..12)
-            .map(|n| (format!("call-{n}"), 100 + n as u64))
-            .collect();
-        let point = wire_total(&messages, &meter) / 2;
-        messages[2] = ChatMessage::tool_result(
-            "call-0",
-            format!("retrieved whole output: {}", "z".repeat(1_200)),
-        );
-
-        let (out, folded) =
-            fold_request(&messages, point, pearl_context::KEEP_RESULTS, &seqs, &meter);
-
-        assert_eq!(folded.folded, 8);
-        let stub = &out[2].content;
-        assert!(stub.starts_with("[folded:"), "{stub}");
-        assert!(stub.contains("[seq 100]"), "{stub}");
-    }
-}
-
-#[cfg(test)]
-mod round_budget_tests {
-    use super::*;
-
-    /// A commit row is a hand-off, not a task: it gets a few rounds, not a
-    /// row's full budget, whatever flow is running.
-    #[test]
-    fn given_a_commit_row_when_its_budget_is_read_then_it_is_short() {
-        assert_eq!(round_budget(None, true), (COMMIT_SOFT, COMMIT_HARD));
-    }
-
-    /// Every ordinary row runs the one shared budget; aggressive's reach is
-    /// the ceiling continuation, not a longer row (ADR 209).
-    #[test]
-    fn given_an_ordinary_row_when_its_budget_is_read_then_it_is_the_one_budget() {
-        assert_eq!(round_budget(None, false), (ROUND_SOFT, ROUND_HARD));
-        assert_eq!((ROUND_SOFT, ROUND_HARD), (8, 16));
-    }
-
-    #[test]
-    fn given_a_oneshot_row_when_its_budget_is_read_then_its_own_ceiling_decides() {
-        assert_eq!(round_budget(Some(Some(7)), true), (usize::MAX, 7));
-        assert_eq!(round_budget(Some(None), false), (usize::MAX, usize::MAX));
+    fn a_windows_path_ends_at_either_separator() {
+        assert_eq!(last_name(r"C:\work\repo"), "repo");
+        assert_eq!(last_name(r"C:\work\repo\\"), "repo");
+        assert_eq!(last_name("C:/work/repo/"), "repo");
     }
 }
 

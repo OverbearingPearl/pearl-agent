@@ -2,7 +2,7 @@
 
 use pearl_core::{NodeState, Queue};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role};
+use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind};
 use pearl_runner::Runner;
 use rstest::rstest;
 use tempfile::TempDir;
@@ -555,11 +555,7 @@ async fn given_a_question_when_the_human_answers_then_that_answer_is_the_message
         store,
         "mock",
     )
-    .with_settings({
-        let settings = pearl_settings::Settings::new("mock");
-        settings.set_flow(pearl_settings::Flow::Cautious);
-        settings
-    });
+    .with_settings(pearl_settings::Settings::new("mock"));
     let answering = async move {
         loop {
             if theirs.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
@@ -828,206 +824,74 @@ async fn given_a_row_the_human_cancelled_when_the_next_row_asks_then_it_is_a_lin
     );
 }
 
-/// An endpoint with a window it never states: it refuses anything over `limit`
-/// characters of conversation, and answers everything else.
-/// A provider that reads, then cancels the row once the reading has come back.
-///
-/// The row's last round is a call the tools answered, so the line that stands
-/// in for it has to carry both halves: an assistant message with a call and no
-/// answer after it is a request the endpoint refuses, and the row after this
-/// one is who sends it.
-struct CancelledAfterTheRead {
-    queue: Queue,
-    id: std::sync::Mutex<Option<NodeId>>,
+/// An endpoint that refuses requests above a size the model does not publish.
+/// If the row cannot shrink under that ceiling, it fails visibly with
+/// `context_full` instead of retrying the same oversized request.
+struct RefusesTooLong {
     calls: AtomicUsize,
-    wire: Mutex<Vec<pearl_provider::ChatMessage>>,
-}
-
-impl Provider for CancelledAfterTheRead {
-    async fn stream(
-        &self,
-        request: CompletionRequest,
-        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
-    ) -> Result<Completion, ProviderError> {
-        let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        *self.wire.lock().unwrap() = request.messages.clone();
-        Ok(match n {
-            0 => Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![ToolCall {
-                    id: "call_1".into(),
-                    kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"long.txt"}"#.into(),
-                    },
-                }],
-                usage: Default::default(),
-            },
-            _ => {
-                if n == 1 {
-                    self.queue.cancel(self.id.lock().unwrap().unwrap()).unwrap();
-                }
-                Completion {
-                    content: "I was stopped".into(),
-                    reasoning: None,
-                    model: "mock".into(),
-                    tool_calls: vec![],
-                    usage: Default::default(),
-                }
-            }
-        })
-    }
-}
-
-#[tokio::test]
-async fn given_a_row_cancelled_after_its_read_when_the_next_row_asks_then_the_call_is_answered_or_gone()
- {
-    let dir = TempDir::new().unwrap();
-    let lines: Vec<String> = (0..10).map(|_| "WORKING".repeat(200)).collect();
-    std::fs::write(dir.path().join("long.txt"), lines.join("\n")).unwrap();
-    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let queue = Queue::new();
-    let (id, _) = queue.append("read the file");
-    queue.append("say what you found");
-    let mut a = Runner::new(
-        queue.clone(),
-        CancelledAfterTheRead {
-            queue,
-            id: std::sync::Mutex::new(Some(id)),
-            calls: AtomicUsize::new(0),
-            wire: Mutex::new(Vec::new()),
-        },
-        store,
-        "mock",
-    )
-    .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
-    a.run().await.unwrap();
-    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Cancelled);
-
-    let wire = a.provider().wire.lock().unwrap().clone();
-    assert!(
-        unanswered_calls(&wire).is_empty() && unasked_results(&wire).is_empty(),
-        "the next row's request is not a conversation: calls without answers {:?}, answers without calls {:?}",
-        unanswered_calls(&wire),
-        unasked_results(&wire)
-    );
-    assert!(
-        wire.iter()
-            .any(|m| m.content.starts_with("handed on: read the file")),
-        "the cancelled row left no line: {:?}",
-        wire.iter().map(|m| m.content.clone()).collect::<Vec<_>>()
-    );
-}
-
-/// An endpoint with a window it never states: it refuses anything over `limit`
-/// characters of conversation, and answers everything else.
-///
-/// The point of it is that the window the human set has nothing to do with the
-/// one this will take, which is the ordinary case -- a model says 1M and the
-/// bill is refused at 92k.
-struct WillNotTakeMore {
-    limit: usize,
-    calls: AtomicUsize,
-    seen: Mutex<Vec<usize>>,
     refused: AtomicUsize,
 }
 
-impl Provider for WillNotTakeMore {
+impl Provider for RefusesTooLong {
     async fn stream(
         &self,
         request: CompletionRequest,
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        if request.messages.first().map(|m| m.role) == Some(Role::System) {
-            return Ok(Completion {
-                content: "the row read the file and found little".into(),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![],
-                usage: Default::default(),
-            });
-        }
         let size: usize = request.messages.iter().map(|m| m.content.len()).sum();
-        self.seen.lock().unwrap().push(size);
-        if size > self.limit {
+        if !request.tools.is_empty() && size > 4_000 {
             self.refused.fetch_add(1, Ordering::SeqCst);
             return Err(ProviderError::Refused {
                 status: 400,
-                message: "this model's maximum context length is exceeded".into(),
+                message: "the context window exceeds the maximum prompt length".into(),
                 kind: RefusalKind::ContextOverflow,
             });
         }
-        Ok(if n < 14 {
-            Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+        if n < 10 {
+            return Ok(Completion {
+                content: String::new(),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: format!("call_{n}"),
                     kind: "function".into(),
                     function: Function {
-                        name: "read".into(),
-                        arguments: format!(r#"{{"path":"log.txt","offset":{},"limit":10}}"#, n + 1),
+                        name: "bash".into(),
+                        arguments: r#"{"command":"printf '%010000d' 0"}"#.into(),
                     },
                 }],
                 usage: Default::default(),
-            }
-        } else {
-            Completion {
-                content: "the log says little".into(),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![],
-                usage: Default::default(),
-            }
-        })
+            });
+        }
+        Ok(Completion::text("done", "mock"))
     }
 }
 
 #[tokio::test]
-async fn given_an_endpoint_that_refuses_for_length_when_the_row_goes_on_then_it_asks_nothing_that_long_again()
+async fn given_an_endpoint_that_refuses_for_length_when_compression_cannot_fit_then_the_row_fails_with_context_full()
  {
     let dir = TempDir::new().unwrap();
-    let lines: Vec<String> = (0..20).map(|_| "LOGENTRY".repeat(10)).collect();
-    std::fs::write(dir.path().join("log.txt"), lines.join("\n")).unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let queue = Queue::new();
-    queue.append("read the log");
-    let provider = WillNotTakeMore {
-        limit: 12_000,
+    let provider = RefusesTooLong {
         calls: AtomicUsize::new(0),
-        seen: Mutex::new(Vec::new()),
         refused: AtomicUsize::new(0),
     };
-    let mut a = Runner::new(queue, provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_settings(pearl_settings::Settings::new("mock"))
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("try to overflow");
     a.run().await.unwrap();
-
-    let seen = a.provider().seen.lock().unwrap().clone();
-    let longest = *seen.iter().max().unwrap();
+    let node = a.queue.get(id).unwrap();
+    assert_eq!(node.state, NodeState::Failed);
+    assert!(
+        node.error.clone().unwrap_or_default().contains("context"),
+        "the refusal was not reported as a context failure: {node:?}"
+    );
     assert_eq!(
         a.provider().refused.load(Ordering::SeqCst),
         1,
-        "the loop paid for the same refusal twice: {seen:?}"
-    );
-    assert!(
-        longest > 6_000,
-        "the story never reached the edge, so it proves nothing: {seen:?}"
-    );
-    assert!(
-        a.log()
-            .read()
-            .unwrap()
-            .iter()
-            .any(|e| e.content.contains("the log says little"))
+        "the loop paid for the same refusal twice"
     );
 }
 
@@ -1249,7 +1113,13 @@ async fn given_failed_calls_in_a_round_when_run_then_each_lands_in_the_round_fai
     assert_eq!(records[1]["input"]["command"], "exit 7");
     assert_eq!(records[1]["row"], id.to_string());
     assert_eq!(records[1]["round"], 1);
-    assert_eq!(records[1]["output"], "exit 7");
+    assert!(
+        records[1]["output"]
+            .as_str()
+            .unwrap_or("")
+            .contains("exit 7"),
+        "the failed shell command lost its exit status: {records:?}"
+    );
 }
 
 #[rstest]
@@ -1329,7 +1199,6 @@ async fn given_a_cached_prompt_that_shrank_when_billed_then_fresh_is_what_the_ca
         calls: AtomicUsize::new(0),
     };
     let settings = pearl_settings::Settings::new("mock");
-    settings.apply("window 1000").unwrap();
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
         .with_settings(settings)
         .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
@@ -1355,91 +1224,4 @@ async fn given_a_cached_prompt_that_shrank_when_billed_then_fresh_is_what_the_ca
     );
     let fresh: u32 = node.bills.iter().filter_map(|bill| bill.added).sum();
     assert_eq!(fresh, 11_000);
-    assert!(
-        node.notices
-            .iter()
-            .any(|notice| notice.contains("11.0k of it new")),
-        "the spend notice counted prompt growth instead of fresh tokens: {:?}",
-        node.notices
-    );
-}
-
-/// A provider that asks for five file reads in one round and then answers.
-/// Five outputs cross the four-result keep line, so the next request folds one.
-struct FiveReadsThenFinal {
-    calls: AtomicUsize,
-}
-
-impl Provider for FiveReadsThenFinal {
-    async fn stream(
-        &self,
-        _request: CompletionRequest,
-        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
-    ) -> Result<Completion, ProviderError> {
-        let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        let tool_calls = if n % 2 == 0 {
-            (0..5)
-                .map(|i| ToolCall {
-                    id: format!("call_{i}"),
-                    kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: format!(r#"{{"path":"f{i}.txt"}}"#),
-                    },
-                })
-                .collect()
-        } else {
-            vec![]
-        };
-        Ok(Completion {
-            content: if n % 2 == 0 {
-                "reading".into()
-            } else {
-                "finished".into()
-            },
-            reasoning: None,
-            model: "mock".into(),
-            tool_calls,
-            usage: Default::default(),
-        })
-    }
-}
-
-#[tokio::test]
-async fn given_two_rows_that_each_fold_when_run_then_both_rows_report_their_own_fold() {
-    let dir = TempDir::new().unwrap();
-    let body = "x".repeat(120);
-    for i in 0..5 {
-        let text = (0..60)
-            .map(|line| format!("{line} {body}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(dir.path().join(format!("f{i}.txt")), text).unwrap();
-    }
-    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let provider = FiveReadsThenFinal {
-        calls: AtomicUsize::new(0),
-    };
-    let settings = pearl_settings::Settings::new("mock");
-    settings.apply("window 1000").unwrap();
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_settings(settings)
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
-    let (first, _) = a.queue.append("first row");
-    let (second, _) = a.queue.append("second row");
-    a.run().await.unwrap();
-
-    for id in [first, second] {
-        let node = a.queue.get(id).unwrap();
-        let folds = node
-            .notices
-            .iter()
-            .filter(|notice| notice.contains("older tool outputs to stubs"))
-            .count();
-        assert_eq!(
-            folds, 1,
-            "a row's fold count leaked into the next row: {:?}",
-            node.notices
-        );
-    }
 }

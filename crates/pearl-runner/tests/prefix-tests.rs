@@ -1,11 +1,10 @@
-//! Stories for the stable prefix: one small prompt, and every tool result
-//! bounded once so the next request shares the bytes of the last one.
+//! Stories for the stable prefix: a short normal-row runtime statement, and
+//! tool results bounded once so the next request shares the bytes of the last.
 
-use pearl_context::OUTPUT_LIMIT;
 use pearl_core::{NodeState, Queue};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
-use pearl_runner::{Policy, Runner, ground};
+use pearl_runner::{Network, Policy, Runner, ground};
 use pearl_settings::Settings;
 use rstest::rstest;
 use std::sync::Mutex;
@@ -46,37 +45,40 @@ impl Provider for Reader {
 }
 
 #[rstest]
-fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow_script() {
+fn given_a_runtime_statement_when_it_is_written_then_it_is_the_normal_row_prompt_and_short() {
     let words = ground::words(
         std::path::Path::new("/tmp/tree"),
         Policy::WorkspaceWrite,
         Network::Loopback,
     );
     assert!(words.starts_with("You are a coding agent"));
-    assert!(words.contains("/tmp/tree"));
-    assert!(words.contains("calls no tool"));
+    assert!(words.contains("Your editable context is stored in"));
+    assert!(words.contains("Tool: bash."));
     let estimate = pearl_context::estimate_text(&words);
-    assert!(estimate < 900, "runtime statement estimate: {estimate}");
-    assert!(words.contains("```plan"));
-    assert!(
-        words.contains("read {\"seq\": N}"),
-        "the runtime statement does not say a folded result is recoverable: {words}"
-    );
-    for forbidden in ["subagent", "still owed"] {
+    assert!(estimate < 600, "runtime statement estimate: {estimate}");
+    for forbidden in [
+        "```plan",
+        "```next",
+        "3/8",
+        "aggressive",
+        "cautious",
+        "folding",
+    ] {
         assert!(
             !words.contains(forbidden),
-            "flow script remained: {forbidden}"
+            "old script remained: {forbidden}"
         );
     }
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_repeated_large_reads_when_the_requests_are_compared_then_every_prefix_is_stable() {
+async fn given_repeated_large_reads_when_the_requests_are_compared_then_the_prompt_prefix_is_stable()
+ {
     let dir = TempDir::new().unwrap();
     std::fs::write(
         dir.path().join("big.txt"),
-        format!("{}\n", "x".repeat(100)).repeat(OUTPUT_LIMIT / 30),
+        format!("{}\n", "x".repeat(100)).repeat(2_000),
     )
     .unwrap();
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
@@ -103,30 +105,21 @@ async fn given_repeated_large_reads_when_the_requests_are_compared_then_every_pr
         bounded.content.contains("more lines"),
         "the read did not page itself before the wire bound"
     );
-    assert!(bounded.content.chars().count() < OUTPUT_LIMIT + 100);
-    for (round, pair) in asked.windows(2).enumerate() {
-        let before: Vec<_> = pair[0].messages.iter().map(|m| format!("{m:?}")).collect();
-        let after: Vec<_> = pair[1].messages.iter().map(|m| format!("{m:?}")).collect();
-        let stable = &before[..before.len().saturating_sub(1)];
-        assert!(
-            after.len() >= stable.len(),
-            "round {round} lost its inherited messages"
+    assert!(
+        bounded.content.chars().count() < 8_000,
+        "the read result escaped its own answer budget: {} chars",
+        bounded.content.chars().count()
+    );
+    let system = asked[0].messages[0].content.clone();
+    let task = asked[0].messages[1].content.clone();
+    for (round, request) in asked.iter().enumerate() {
+        assert_eq!(
+            request.messages[0].content, system,
+            "round {round} moved the prompt"
         );
         assert_eq!(
-            &after[..stable.len()],
-            stable,
-            "round {round} moved the cached prefix"
-        );
-        let status = &pair[0].messages.last().unwrap().content;
-        assert!(
-            status.starts_with("[harness] turn"),
-            "the status line does not sit at the tail"
-        );
-        assert!(
-            status.contains(&format!(" | cwd {}", dir.path().display())),
-            "the status line does not name the worktree: {status}"
+            request.messages[1].content, task,
+            "round {round} moved the task"
         );
     }
 }
-
-use pearl_sandbox::Network;
