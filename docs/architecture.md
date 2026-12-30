@@ -987,9 +987,10 @@ spent on the wrong work and in the files it writes. So a task may call `ask`
 with one question; the row goes to `AwaitingInput`, keeps the question beside
 its title, and the runner waits -- not by polling the model, but on the node's
 own state. The answer arrives at the keyboard: the line opens itself for the
-first waiting task the frame finds (`answer: ` with the question on the notice
-line), because a run that stops and says nothing leaves a still screen and no
-reason to press `s`; a draft being typed, a request in hand, or a question
+first waiting task the frame finds (`answer: ` with the question on the notice,
+wrapped across as many rows as the window can spare so a long question is read
+whole instead of cut at the glass), because a run that stops and says nothing
+leaves a still screen and no reason to press `s`; a draft being typed, a request in hand, or a question
 already put down keeps the line where it is, and `s` on a waiting row still
 opens it. The words are written as the human's next message, and the runner's
 wait ends the moment the state is `Running` again. If the human takes the row away, or the

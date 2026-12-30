@@ -51,12 +51,19 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let draft = app.draft_placed(inner, app.draft_cap(area.height as usize));
     let prompt_rows = draft.as_ref().map_or(1, |placed| placed.lines.len().max(1));
     let meter_items = app.meter_items();
+    let examples = app.endpoint_examples();
+    let fixed_rows = 1 + 2 + prompt_rows + if examples.is_some() { 2 } else { 0 };
+    let notice_room = (area.height as usize).saturating_sub(fixed_rows).max(1);
+    let notice = app
+        .notice
+        .as_deref()
+        .map(|text| notice_lines(text, inner, notice_room));
     let mut constraints = vec![Constraint::Length(1)];
     constraints.push(Constraint::Min(2));
-    if app.notice.is_some() {
-        constraints.push(Constraint::Length(1));
+    if let Some(lines) = &notice {
+        constraints.push(Constraint::Length(lines.len() as u16));
     }
-    if app.endpoint_examples().is_some() {
+    if examples.is_some() {
         constraints.push(Constraint::Length(2));
     }
     constraints.push(Constraint::Length(prompt_rows as u16));
@@ -84,17 +91,21 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
-    if let Some(line) = &app.notice {
-        let notice = line.clone();
+    if let Some(lines) = &notice {
+        let notice = lines.join("\n");
+        let area = chunks[row];
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
                 paint::paragraph_text(buf, area, &notice, style::notice());
             }),
-            surface.row(chunks[row]),
+            Rect {
+                height: lines.len() as u16,
+                ..area
+            },
         );
         row += 1;
     }
-    if let Some(examples) = app.endpoint_examples() {
+    if let Some(examples) = examples {
         for (i, line) in endpoint_example_lines(&examples).into_iter().enumerate() {
             frame.render_widget(
                 Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
@@ -570,6 +581,69 @@ fn styled_legend(text: &str) -> Line<'static> {
         }
     }
     Line::from(spans)
+}
+
+/// The notice wrapped to the width of the surface and the rows the window can
+/// spare, marked with an ellipsis when even the window runs out of room.
+///
+/// A notice is one sentence -- an answer to the last act -- but an agent's
+/// question can be a paragraph, and a question cut at the glass leaves the
+/// human answering half of it. Wrapping keeps the whole question on screen;
+/// the report keeps the rest when the question is taller than the window.
+fn notice_lines(notice: &str, width: usize, room: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines: Vec<String> = Vec::new();
+    for raw in notice.lines() {
+        if raw.trim().is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut current = String::new();
+        let mut used = 0usize;
+        for word in raw.split_whitespace() {
+            let word_width = crate::fit::width_of(word);
+            if word_width <= width {
+                if !current.is_empty() && used + 1 + word_width > width {
+                    lines.push(std::mem::take(&mut current));
+                    used = 0;
+                }
+                if !current.is_empty() {
+                    current.push(' ');
+                    used += 1;
+                }
+                current.push_str(word);
+                used += word_width;
+                continue;
+            }
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+                used = 0;
+            }
+            for c in word.chars() {
+                let cell = crate::fit::char_width(c);
+                if !current.is_empty() && used + cell > width {
+                    lines.push(std::mem::take(&mut current));
+                    used = 0;
+                }
+                current.push(c);
+                used += cell;
+            }
+        }
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let room = room.max(1);
+    if lines.len() > room {
+        lines.truncate(room);
+        if let Some(last) = lines.last_mut() {
+            let mut cut = crate::fit::head(last, width.saturating_sub(1));
+            cut.push('…');
+            *last = cut;
+        }
+    }
+    lines
 }
 
 /// A list screen on its own. The rows keep the product's own words, the

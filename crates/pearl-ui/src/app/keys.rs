@@ -950,13 +950,13 @@ impl App {
             return;
         };
         if self.notice.is_none() {
-            let first = question.lines().next().unwrap_or_default();
+            let asked = question.trim();
             let hint = if self.focused() == Some(id) {
                 "(s answers)"
             } else {
                 "(s on its row answers)"
             };
-            self.notice = Some(format!("{} asks: {first} {hint}", self.title_of(id)));
+            self.notice = Some(format!("{} asks: {asked} {hint}", self.title_of(id)));
         }
     }
 

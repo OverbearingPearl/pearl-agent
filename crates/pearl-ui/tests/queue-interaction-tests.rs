@@ -472,6 +472,49 @@ fn a_question_notice_does_not_promise_s_from_another_row() {
 }
 
 #[rstest]
+fn a_question_longer_than_the_screen_wraps_whole_into_the_notice() {
+    let queue = Queue::new();
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    let question = "Please choose which of the following directories I should use for the generated configuration files, and explain whether the existing ones should be preserved: /tmp/one or /tmp/two or /tmp/three?";
+    queue.ask(asker, question).unwrap();
+    queue.focus_on(asker).unwrap();
+    let mut app = App::new(queue);
+    app.offer_question();
+
+    let drawn = screen(&app, 40, 20);
+    let joined = drawn.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    assert!(
+        joined.contains(question),
+        "a question wider than the screen lost words in the notice:\n{drawn}"
+    );
+    for line in drawn.lines() {
+        assert!(
+            pearl_ui::fit::width_of(line) <= 40,
+            "the wrapped notice ran past the window:\n{drawn}"
+        );
+    }
+}
+
+#[rstest]
+fn a_question_with_several_lines_keeps_every_line_in_the_notice() {
+    let queue = Queue::new();
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    queue.ask(asker, "first line\nsecond line").unwrap();
+    queue.focus_on(asker).unwrap();
+    let mut app = App::new(queue);
+    app.offer_question();
+
+    let drawn = screen(&app, 60, 20);
+    let joined = drawn.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    assert!(
+        joined.contains("first line second line"),
+        "the notice kept only the first line of the question:\n{drawn}"
+    );
+}
+
+#[rstest]
 fn a_question_declined_once_is_offered_again_when_it_asks_anew() {
     let queue = Queue::new();
     let (asker, _) = queue.append("asker");
