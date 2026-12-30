@@ -880,6 +880,79 @@ gwt! {
 }
 
 gwt! {
+    given "a round whose refusal runs longer than one row"
+    when "the user looks at the round's lines in the report"
+    then "the failure mark keeps its alert weight across every row it wraps onto" {
+        use ratatui::style::Modifier;
+
+        let mut bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "edit /Users/madachuan/Projects/rust/ci-rust/tools/src/config.rs",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        bill.outcome = Some(pearl_cost::RoundOutcome::Refused(String::from(
+            "path escapes the root: /Users/madachuan/Projects/rust/ci-rust/tools/src/config.rs (workspace root is /Users/madachuan/Projects/.pearl-line-rust-rust-4) sandbox: a write was refused (outside the workspace); writes land under /Users/madachuan/Projects/.pearl-line-rust-rust-4 and the scratch roots",
+        )));
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let lines = pearl_ui::report_lines(&app, 80);
+        let round: Vec<_> = lines
+            .iter()
+            .skip_while(|line| {
+                !line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+                    .starts_with("round 1")
+            })
+            .take_while(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+                    .contains('✗')
+                    || line
+                        .spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect::<String>()
+                        .starts_with("         ")
+            })
+            .collect();
+        assert!(
+            round.len() >= 3,
+            "the refusal did not wrap past its first row: {round:#?}"
+        );
+        let alert_spans: Vec<_> = round
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .filter(|span| {
+                span.style.add_modifier.contains(Modifier::BOLD)
+                    && !span.content.starts_with("round ")
+            })
+            .collect();
+        assert!(
+            alert_spans.len() >= 2,
+            "the wrapped refusal lost its alert weight after the first row: {round:#?}"
+        );
+        let joined: String = alert_spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(
+            joined.starts_with("✗ path escapes the root:"),
+            "the alert weight did not cover the leading mark: {joined:?}"
+        );
+    }
+}
+
+gwt! {
     given "a round whose note is a long command"
     when "the user looks at the round's lines in the report"
     then "the whole command is drawn across the rows it takes, not slit in the middle" {

@@ -473,6 +473,11 @@ fn paint_round(laid: RoundBox, mark: Option<&str>) -> Vec<Line<'static>> {
             let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
             (digits > 0 && rest[digits..].starts_with("  ")).then_some("round ".len() + digits)
         });
+    // A refusal can be longer than a row, so its mark wraps over more than one
+    // row. Searching each row for the whole mark would find nothing and leave
+    // the failure dim, so the mark is spent across the rows in order, with the
+    // space a row break swallowed skipped between them.
+    let mut left = mark.unwrap_or("");
     laid.rows
         .into_iter()
         .enumerate()
@@ -485,21 +490,34 @@ fn paint_round(laid: RoundBox, mark: Option<&str>) -> Vec<Line<'static>> {
                 }
                 _ => row.as_str(),
             };
-            match mark.and_then(|mark| rest.find(mark).map(|at| (at, mark.len()))) {
-                Some((at, len)) => {
-                    if at > 0 {
-                        spans.push(Span::styled(rest[..at].to_string(), style::dim()));
-                    }
-                    spans.push(Span::styled(
-                        rest[at..at + len].to_string(),
-                        style::failed(),
-                    ));
-                    if at + len < rest.len() {
-                        spans.push(Span::styled(rest[at + len..].to_string(), style::dim()));
-                    }
-                }
-                None => spans.push(Span::styled(rest.to_string(), style::dim())),
+            if left.is_empty() {
+                spans.push(Span::styled(rest.to_string(), style::dim()));
+                return Line::from(spans);
             }
+            left = left.trim_start();
+            let body_at = rest.len() - rest.trim_start().len();
+            if body_at > 0 {
+                spans.push(Span::styled(rest[..body_at].to_string(), style::dim()));
+            }
+            let body = &rest[body_at..];
+            let mut rest_left = left;
+            let mut body_cut = 0;
+            for (at, c) in body.char_indices() {
+                match rest_left.strip_prefix(c) {
+                    Some(tail) => {
+                        rest_left = tail;
+                        body_cut = at + c.len_utf8();
+                    }
+                    None => break,
+                }
+            }
+            if body_cut > 0 {
+                spans.push(Span::styled(body[..body_cut].to_string(), style::failed()));
+            }
+            if body_cut < body.len() {
+                spans.push(Span::styled(body[body_cut..].to_string(), style::dim()));
+            }
+            left = rest_left;
             Line::from(spans)
         })
         .collect()
