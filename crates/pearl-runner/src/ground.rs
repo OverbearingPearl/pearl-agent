@@ -1,7 +1,8 @@
 //! ground --- the runtime statement a task starts with.
 //!
-//! The normal row currently speaks FreeHand's words verbatim; that provenance
-//! is a snapshot, not a contract, and can drift as Pearl's normal row evolves.
+//! The normal row speaks FreeHand's prompt with the runtime paragraph moved
+//! last so the static base stays cacheable (ADR 216); that provenance is a
+//! snapshot, not a contract, and can drift as Pearl's normal row evolves.
 //! Project conventions and the names of skills on offer are appended only when
 //! the tree carries them.
 
