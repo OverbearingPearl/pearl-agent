@@ -1466,6 +1466,15 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
         )?
     };
     if !out.status.success() {
+        if let Some(stale) = stale_core_worktree(&repo) {
+            return Err(io::Error::other(format!(
+                "cannot create the line's worktree: core.worktree in {} is {}, which resolves to {}, a directory that is not there; clear it with `git config --unset core.worktree`: {}",
+                crate::paths::display(&stale.git_dir.to_string_lossy()),
+                stale.value,
+                crate::paths::display(&stale.resolved.to_string_lossy()),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
         return Err(failed("cannot create the line's worktree", &out));
     }
     // A linked worktree starts with its submodule directories empty. Give the
@@ -1474,6 +1483,54 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
     // whose own submodules were never initialized still gets its worktree.
     let _ = crate::submodule::materialize_worktree(&repo, &path);
     Ok(path)
+}
+
+/// A `core.worktree` pointing at a directory that is not there makes every git
+/// command in the repository fail before git can read anything else, so a
+/// failed `worktree add` would otherwise report only `cannot chdir`. Read the
+/// setting from the shared git directory's config without starting git, and
+/// name it when it is the cause.
+struct StaleCoreWorktree {
+    git_dir: PathBuf,
+    value: String,
+    resolved: PathBuf,
+}
+
+fn stale_core_worktree(repo: &Path) -> Option<StaleCoreWorktree> {
+    // Read the `.git` entry and its config directly: a bad `core.worktree`
+    // makes every git process in the repository die before it can answer.
+    let gitdir = shared_git_dir(&checkout_git_dir(repo)?);
+    let body = std::fs::read_to_string(gitdir.join("config")).ok()?;
+    let mut in_core = false;
+    let mut value = None;
+    for line in body.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_core = line == "[core]";
+            continue;
+        }
+        if !in_core {
+            continue;
+        }
+        let Some((key, rest)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("worktree") {
+            value = Some(rest.trim().trim_matches('"').to_string());
+        }
+    }
+    let value = value.filter(|value| !value.is_empty())?;
+    let spelling = PathBuf::from(&value);
+    let resolved = if spelling.is_absolute() {
+        spelling
+    } else {
+        gitdir.join(spelling)
+    };
+    (!resolved.is_dir()).then(|| StaleCoreWorktree {
+        git_dir: gitdir,
+        value,
+        resolved: crate::paths::real(&resolved),
+    })
 }
 
 /// The last label computed for each worktree path. Rendering reads this map

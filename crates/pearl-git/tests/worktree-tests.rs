@@ -328,6 +328,33 @@ fn given_no_line_branch_when_a_worktree_is_created_then_a_new_branch_is_made() {
     remove_worktree_for_test(&dir, &path, "line-fresh");
 }
 
+#[rstest]
+fn given_a_stale_core_worktree_when_a_worktree_is_created_then_the_error_names_it() {
+    let dir = repo();
+    // A submodule whose absorbed git directory still carries a `core.worktree`
+    // from an older layout: every git command in it dies on `cannot chdir`
+    // before it can read anything else.
+    let config = dir.path().join(".git").join("config");
+    let out = git_out(
+        dir.path(),
+        &[
+            "config",
+            "--file",
+            config.to_str().unwrap(),
+            "core.worktree",
+            "../../../../definitely-not-here",
+        ],
+    );
+    assert!(out.status.success(), "could not seed core.worktree");
+
+    let err = create_worktree(dir.path(), "stale", "line-stale", "HEAD")
+        .expect_err("a stale core.worktree broke worktree creation silently");
+    let said = err.to_string();
+    assert!(said.contains("core.worktree"), "{said}");
+    assert!(said.contains("definitely-not-here"), "{said}");
+    assert!(said.contains("--unset core.worktree"), "{said}");
+}
+
 /// The sibling path `create_worktree` derives from a canonical repository.
 fn line_worktree_path(dir: &TempDir, slug: &str) -> PathBuf {
     let repo = std::fs::canonicalize(dir.path()).unwrap();
