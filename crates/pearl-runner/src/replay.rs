@@ -20,33 +20,53 @@ use std::collections::{HashMap, HashSet};
 /// plain text and its tool messages name nothing, so those messages are
 /// dropped. Replaying them would be sending an unanswered question and calling
 /// it a conversation.
+/// How many of the newest settled rows keep their answer. Older rows carry
+/// only their request and handover line so a long-lived line and a wide
+/// dispatch batch do not grow without bound.
+const KEEP_FULL_SETTLED_ROWS: usize = 4;
+/// The longest carried answer kept for a recent settled row.
+const MAX_CARRIED_ANSWER_CHARS: usize = 4_000;
+
 /// Replace a settled row's rounds with the line it left, inside the row: the
-/// request it answered and the answer it gave stay, and everything between
-/// them -- the tool calls, the outputs, the checks -- becomes one line saying
-/// what it promised and what it was billed. A row is read by every row after
-/// it in the line, so this is what a line pays for its history: two messages
-/// and a line, not thirty rounds.
+/// request it answered and (for the newest few rows) its clipped answer stay,
+/// and everything between them -- the tool calls, outputs and checks -- becomes
+/// one handover line. Entries are grouped by task id first, so interleaved
+/// lines and dispatch members collapse too instead of leaking raw rounds.
 pub(crate) fn collapsed(view: Vec<Entry>, handovers: &HashMap<String, String>) -> Vec<Entry> {
-    let mut out: Vec<Entry> = Vec::with_capacity(view.len());
-    let mut iter = view.into_iter().peekable();
-    while let Some(first) = iter.next() {
-        let Some(task) = first.task.clone() else {
-            out.push(first);
+    let mut groups: Vec<(Option<String>, Vec<Entry>)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for entry in view {
+        if let Some(task) = entry.task.clone() {
+            if let Some(&index) = at.get(&task) {
+                groups[index].1.push(entry);
+            } else {
+                at.insert(task.clone(), groups.len());
+                groups.push((Some(task), vec![entry]));
+            }
+        } else {
+            groups.push((None, vec![entry]));
+        }
+    }
+    let settled_total = groups
+        .iter()
+        .filter(|(task, _)| {
+            task.as_ref()
+                .is_some_and(|task| handovers.contains_key(task))
+        })
+        .count();
+    let mut settled_seen = 0usize;
+    let mut out: Vec<Entry> = Vec::with_capacity(groups.len());
+    for (task, run) in groups {
+        let Some(task) = task else {
+            out.extend(run);
             continue;
         };
-        let mut run = vec![first];
-        while iter
-            .peek()
-            .is_some_and(|next| next.task.as_deref() == Some(task.as_str()))
-        {
-            if let Some(next) = iter.next() {
-                run.push(next);
-            }
-        }
         let Some(handover) = handovers.get(&task) else {
             out.extend(run);
             continue;
         };
+        settled_seen += 1;
+        let recent = settled_seen > settled_total.saturating_sub(KEEP_FULL_SETTLED_ROWS);
         let request = run.iter().position(|e| e.role == EntryRole::User);
         let answer = run.iter().rposition(|e| e.role == EntryRole::Assistant);
         if run.len() <= 2 {
@@ -58,14 +78,17 @@ pub(crate) fn collapsed(view: Vec<Entry>, handovers: &HashMap<String, String>) -
                 let answer_seq = run[answer].seq;
                 let mut cells: Vec<Option<Entry>> = run.into_iter().map(Some).collect();
                 let request = cells[request].take().expect("request present");
-                let answer = cells[answer].take().expect("answer present");
+                let mut answer = cells[answer].take().expect("answer present");
                 out.push(request);
                 out.push(Entry::new(
                     answer_seq,
                     EntryRole::Handover,
                     handover.clone(),
                 ));
-                out.push(answer);
+                if recent {
+                    clip_answer(&mut answer);
+                    out.push(answer);
+                }
             }
             _ => {
                 let seq = run[0].seq;
@@ -75,6 +98,22 @@ pub(crate) fn collapsed(view: Vec<Entry>, handovers: &HashMap<String, String>) -
         }
     }
     out
+}
+
+/// Keep a recent settled row's answer within a fixed character budget.
+fn clip_answer(answer: &mut Entry) {
+    let len = answer.content.chars().count();
+    if len <= MAX_CARRIED_ANSWER_CHARS {
+        return;
+    }
+    let head_chars = MAX_CARRIED_ANSWER_CHARS * 3 / 4;
+    let tail_chars = MAX_CARRIED_ANSWER_CHARS - head_chars;
+    let head: String = answer.content.chars().take(head_chars).collect();
+    let tail: String = answer.content.chars().skip(len - tail_chars).collect();
+    answer.content = format!(
+        "{head}\n[... {} chars omitted from carried answer ...]\n{tail}",
+        len - MAX_CARRIED_ANSWER_CHARS
+    );
 }
 
 /// The pictures an entry put on the wire, and the names of any that could not
@@ -489,6 +528,102 @@ mod image_replay_tests {
             messages[0]
                 .content
                 .contains("shot.png is no longer on disk")
+        );
+    }
+}
+
+#[cfg(test)]
+mod collapse_tests {
+    use super::*;
+
+    fn entry(seq: u64, role: EntryRole, task: &str, content: &str) -> Entry {
+        let mut entry = Entry::new(seq, role, content);
+        entry.task = Some(task.to_string());
+        entry
+    }
+
+    #[test]
+    fn given_interleaved_tasks_when_collapsed_then_each_task_collapses_whole() {
+        let entries = vec![
+            entry(1, EntryRole::User, "a", "task a"),
+            entry(2, EntryRole::Assistant, "a", "calling"),
+            entry(3, EntryRole::User, "b", "task b"),
+            entry(4, EntryRole::Assistant, "b", "calling"),
+            entry(5, EntryRole::Tool, "a", "output a"),
+            entry(6, EntryRole::Assistant, "a", "answer a"),
+            entry(7, EntryRole::Tool, "b", "output b"),
+            entry(8, EntryRole::Assistant, "b", "answer b"),
+        ];
+        let mut handovers = HashMap::new();
+        handovers.insert(String::from("a"), String::from("handover a"));
+        handovers.insert(String::from("b"), String::from("handover b"));
+
+        let collapsed = collapsed(entries, &handovers);
+
+        assert!(
+            collapsed.iter().all(|entry| entry.role != EntryRole::Tool),
+            "interleaved raw rounds survived: {collapsed:?}"
+        );
+        assert_eq!(
+            collapsed
+                .iter()
+                .filter(|entry| entry.role == EntryRole::Handover)
+                .count(),
+            2,
+            "each task must collapse to one handover: {collapsed:?}"
+        );
+        assert!(collapsed.iter().any(|entry| entry.content == "answer a"));
+        assert!(collapsed.iter().any(|entry| entry.content == "answer b"));
+    }
+
+    #[test]
+    fn given_many_settled_rows_when_collapsed_then_old_answers_drop_and_recent_ones_clip() {
+        let mut entries = Vec::new();
+        let mut handovers = HashMap::new();
+        let mut seq = 1u64;
+        for n in 0..6u32 {
+            let task = format!("task-{n}");
+            let answer = if n == 5 {
+                "x".repeat(MAX_CARRIED_ANSWER_CHARS * 2)
+            } else {
+                format!("answer {n}")
+            };
+            entries.push(entry(seq, EntryRole::User, &task, &format!("do {n}")));
+            seq += 1;
+            entries.push(entry(seq, EntryRole::Assistant, &task, "calling"));
+            seq += 1;
+            entries.push(entry(seq, EntryRole::Tool, &task, "output"));
+            seq += 1;
+            entries.push(entry(seq, EntryRole::Assistant, &task, &answer));
+            seq += 1;
+            handovers.insert(task, format!("handover {n}"));
+        }
+
+        let collapsed = collapsed(entries, &handovers);
+
+        assert!(
+            !collapsed
+                .iter()
+                .any(|entry| entry.content == "answer 0" || entry.content == "answer 1"),
+            "the oldest answers were still carried: {collapsed:?}"
+        );
+        assert!(
+            collapsed.iter().any(|entry| entry.content == "answer 2"),
+            "a recent answer was dropped: {collapsed:?}"
+        );
+        let clipped = collapsed
+            .iter()
+            .find(|entry| entry.content.starts_with("xxxx"))
+            .expect("the large recent answer was dropped");
+        assert!(
+            clipped
+                .content
+                .contains("chars omitted from carried answer"),
+            "the large recent answer was not clipped"
+        );
+        assert!(
+            clipped.content.chars().count() < MAX_CARRIED_ANSWER_CHARS + 200,
+            "the clip did not bound the answer"
         );
     }
 }

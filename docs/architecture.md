@@ -1167,13 +1167,16 @@ an appended tail, which is what the provider's prefix cache matches.
 
 ### A finished row is a line
 
-When a later row replays the line, replay collapses each settled row's rounds to
-one handover line while keeping the request and the answer. The handover is
-rebuilt deterministically when the row settles: the changed paths (up to three
-named, the rest counted), the commits it landed, promised versus spent, and for
-a `Done` row the last line it established, clipped to one line. It is a
-projection of the log, not a second model call and not context compression; the
-log still holds every round. A row still in hand or held is left whole.
+When a later row replays the line, replay groups entries by task id (so
+interleaved lines and dispatch members collapse too) and replaces each settled
+row's rounds with one handover line while keeping its request and, for the
+newest four settled rows, a clipped answer. Older rows carry only the request
+and handover. The handover is rebuilt deterministically when the row settles:
+the changed paths (up to three named, the rest counted), the commits it landed,
+promised versus spent, and for a `Done` row the last line it established,
+clipped to one line. It is a projection of the log, not a second model call and
+not context compression; the log still holds every round. A row still in hand
+or held is left whole.
 
 ### A refusal lowers the window
 
