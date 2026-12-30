@@ -4852,3 +4852,47 @@ fn opening_rounds_and_thinking_rests_the_report_at_the_rounds_head() {
         "opening rounds and thinking left the round detail above the window:\n{drawn}"
     );
 }
+
+#[rstest]
+fn retiring_the_line_under_the_cursor_keeps_down_on_its_next_neighbour() {
+    let queue = default_queue();
+    let default = queue.default_line();
+    let alpha = queue.add_line(pearl_core::Line::new(
+        "alpha",
+        "/work/rust",
+        "/work/rust-alpha",
+        "pearl/alpha",
+        "abc",
+        true,
+    ));
+    let beta = queue.add_line(pearl_core::Line::new(
+        "beta",
+        "/work/rust",
+        "/work/rust-beta",
+        "pearl/beta",
+        "abc",
+        true,
+    ));
+    let drow = place_task(&queue, "default work", default);
+    let arow = place_task(&queue, "alpha work", alpha);
+    let brow = place_task(&queue, "beta work", beta);
+    for row in [drow, arow, brow] {
+        queue.start(row).unwrap();
+        queue.complete(row, "done").unwrap();
+    }
+    let mut app = app_on(queue.clone(), arow);
+
+    // `c` drops the only row on alpha and leaves the cursor on its header.
+    app.handle_key(key(KeyCode::Char('c')));
+    assert_eq!(app.queue.focus_line(), Some(alpha));
+    // The runner then retires the empty line while the human is looking at it.
+    queue.retire_empty_line(alpha).expect("alpha should retire");
+
+    app.handle_key(key(KeyCode::Down));
+
+    still_on(
+        &app,
+        brow,
+        "Down after the line retired jumped to the default line instead of the next line",
+    );
+}

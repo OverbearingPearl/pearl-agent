@@ -2266,3 +2266,72 @@ fn given_a_restored_queued_row_when_it_is_run_then_it_stays_dispatchable_across_
     assert_eq!(back.resume_stopped().rows, 1);
     assert_eq!(back.next_queued(), Some(approved));
 }
+
+#[rstest]
+fn given_a_line_header_under_the_cursor_when_its_line_retires_then_focus_moves_to_the_next_line() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let alpha = q.add_line(Line::new(
+        "alpha",
+        "/r",
+        "/r-alpha",
+        "pearl/alpha",
+        "abc",
+        true,
+    ));
+    let beta = q.add_line(Line::new(
+        "beta",
+        "/r",
+        "/r-beta",
+        "pearl/beta",
+        "abc",
+        true,
+    ));
+    let (row, _) = q
+        .place(Request::task("work").with_line(alpha), Position::Last)
+        .unwrap();
+    q.start(row).unwrap();
+    q.complete(row, "done").unwrap();
+    q.focus_on(row).unwrap();
+    q.withdraw(row).unwrap();
+    assert_eq!(
+        q.focus_line(),
+        Some(alpha),
+        "dropping the last row did not leave the cursor on its line"
+    );
+
+    q.retire_empty_line(alpha)
+        .expect("the empty line should retire");
+
+    assert_eq!(
+        q.focus_line(),
+        Some(beta),
+        "retiring the cursor line dropped the cursor to the default line instead of its neighbour"
+    );
+    assert_ne!(q.focus_line(), Some(default));
+}
+
+#[rstest]
+fn given_the_last_line_header_under_the_cursor_when_its_line_retires_then_focus_moves_to_the_previous_line()
+ {
+    let q = Queue::new();
+    let default = q.default_line();
+    let alpha = q.add_line(Line::new(
+        "alpha",
+        "/r",
+        "/r-alpha",
+        "pearl/alpha",
+        "abc",
+        true,
+    ));
+    q.focus_line_on(alpha).unwrap();
+
+    q.retire_empty_line(alpha)
+        .expect("the empty line should retire");
+
+    assert_eq!(
+        q.focus_line(),
+        Some(default),
+        "retiring the last line left no cursor on the surviving line"
+    );
+}
