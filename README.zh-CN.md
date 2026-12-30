@@ -49,7 +49,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 每一条**线**有 2 个必备元数据——git 仓库根目录和分支——以及 1 个可选的 linked worktree：没有 worktree 的叫 **baseline**，行在该仓库自己的 checkout 中运行并直接提交到它的分支，不会请求合并；有 worktree 的叫 **workline**，行在那个 linked worktree 中运行，提交的工作会合并回同一仓库的 baseline。仓库根目录等于 Pearl 启动目录的线是 **default line**（没有 worktree 时为 default baseline，从它 fork 出的 workline 为 default workline）；superproject 中其他线都是 **submodule line**，无论嵌套多深、目录是否在 superproject 内。同一线上的行按顺序执行，多条线并行执行（默认同时两条，用 `N` 或 `: lanes <n>` 调节实时上限）。
 一行结束时只提交这一行实际改过的路径：不会带走你 checkout 里原有的
 未提交改动，也不会提交 submodule 指针；合并、变基和清理 worktree 交给 git。
-命名严格区分：`line:rust` 是线名（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path` 是 linked worktree。启动时用 git 自己的 `.gitmodules` 递归发现 submodule（含嵌套和目录在 superproject 外的 submodule），并为每个 submodule 登记一条无 worktree 的 baseline，分支取它当前 checkout 的分支；派发沿仓库层级进行：一条线只会派发到自己仓库的 submodule baseline（superproject baseline 或 workline 可派发到它的 submodule baseline，submodule baseline 只能派发到自己的嵌套 submodule baseline），兄弟 submodule baseline 之间不互相派发，目标永远是 baseline；这些 submodule 行都结束后，发起派发的那条线会自动开一行 continuation 汇总它们的答案，若答案末尾的 `next` move 点名了 submodule，则由这条线自动派发下一轮，可连续多轮 ping-pong（default baseline、submodule baseline、workline 都可以发起），直到链达到 `DISPATCH_ROUNDS` 轮数或上行 token 预算上限（ADR 194）。光标可以在线头与任务行之间自由移动，`a` 永远落在光标所在的线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
+命名严格区分：`line:rust` 是线名（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path` 是 linked worktree。启动时用 git 自己的 `.gitmodules` 递归发现 submodule（含嵌套和目录在 superproject 外的 submodule），并为每个 submodule 登记一条无 worktree 的 baseline，分支取它当前 checkout 的分支；派发沿仓库层级进行：一条线只会派发到自己仓库的 submodule baseline（superproject baseline 或 workline 可派发到它的 submodule baseline，submodule baseline 只能派发到自己的嵌套 submodule baseline），兄弟 submodule baseline 之间不互相派发，目标永远是 baseline；这些 submodule 行都结束后，发起派发的那条线会自动开一行 continuation 汇总它们的答案；该 continuation 是一次性的，不会按标题再次自动路由。光标可以在线头与任务行之间自由移动，`a` 永远落在光标所在的线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
 
 按 `l` 打开线选择器（显示归属、状态计数、仓库根或 worktree、分支、行数、分类标签、首个问题与 `git merge` 提示）：
 `⏎` 把光标移到该线行首，新任务随之归入该线；`m` 把当前行移动到该线；`c` 复制为待发副本；`L` 从该线 fork 编号
@@ -57,8 +57,8 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 在第一次运行该线时创建独立 worktree 和分支。多线时 queue 顶部显示每条线的
 `●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⑂ line:名字` 同色；选择器不再保留 `*` 列。
 
-- `a`：在光标所在的工作线添加任务（光标停在任务行上时插在该行之后；停在行首时归入该线）；`i` 插到列表最前；`o` 打开 oneshot 选择器（模型、推理强度、上下文窗口、ttl，以及按真实数值输入的轮数、上行 fresh token（不含 cache）与费用上限——只有知道费用单位时才显示费用上限；默认均为 `∞`，flow 固定为 aggressive，选完再写任务）。
-- `cautious`（默认）保留你给的行：撞到轮次上限就停下把线交还人工，也不会自动路由或 fork 线；`aggressive`（按 `A` 切换）无需人工：`ask` / `request_image` 由本行自行决定，被轮次上限截断的行会在同一工作线上自动开出下一行（标题取链根标题，链预算 4 行或 400 万上行 token，用完就停；ADR 188、207、212），commit 行不续行（ADR 208）；两种模式下普通行的轮次预算相同：8 轮提示收尾、16 轮硬上限（ADR 209）；dispatch 批次成员不自己开行，交给 coordinator（ADR 189）；oneshot 行则始终在本行内完成、不新开行（回 baseline 的 merge 除外），只受用户输入的轮数、fresh token 与费用上限约束。
+- `a`：在光标所在的工作线添加普通任务（光标停在任务行上时插在该行之后；停在行首时归入该线），现阶段由 FreeHand 循环运行；`i` 插到列表最前（同样是普通任务行）；`o` 打开 oneshot 选择器（模型、推理强度，以及按真实数值输入的轮数、上行 fresh token（不含 cache）与费用上限——只有知道费用单位时才显示费用上限；默认均为 `∞`），选完再写任务，现阶段由 mini-swe-agent 循环在本行内完成。
+- 普通任务行现阶段沿用 FreeHand：FreeHand 的系统提示词、可编辑的 `.pearl-sessions/<row>/transcript.json`、bash 与 PEARL 产品工具、每轮末尾的 `[harness]` 状态行，模型不调用工具即结束。oneshot 行现阶段沿用 mini-swe-agent：只暴露 `bash` 工具、JSON observation、格式错误重试与 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` 哨兵；它只在本行内完成，除回 baseline 的 merge 外不派发、不开新行，只受输入的轮数、fresh token 与费用上限约束。上下文窗口是模型事实而不是设置：从模型 id 解析，配有模型家族/house 回退，并从真实 overflow 报错中学习；压缩线固定为窗口的 90% 与 `window - 20,000` 安全余量中较早者，触线即告警并用模型生成的摘要替换旧历史、保留最新工作。状态栏固定显示该窗口与当前填充，不提供任何调整入口。
 - `Tab`：在主界面循环切换全部线、非空线和有运行任务的线（默认线与光标所在线常驻）；正在写草稿时按 `Tab` 把草稿放下，按 `Enter` 回到草稿，草稿放下期间 `Tab` 仍可切换队列视图。
 - `l`：打开工作线选择器（`Enter` 把光标移到该线行首，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新线）；`L`：一键 fork 编号兄弟线。
 - `␠`（空格）：开始或暂停光标这一条任务。
@@ -96,8 +96,7 @@ pearl-chat "summarize this repo"
 - 一套协议无关的 provider 契约，加上 OpenAI 兼容 chat completions、OpenAI
   Responses、Anthropic Messages 和原生 Gemini `generateContent` 协议实现：
   默认接 DeepSeek 官方端点 `https://api.deepseek.com` 与 `deepseek-flash`，任何兼容的端点填上 URL 就能接入。
-- 折叠（fold）即投影：这一行自己写出下一轮请求要携带的那一页，
-  既不用再调一次模型，日志里也没有任何东西被丢掉。
+- 上下文是模型事实而不是设置：唯一的固定策略——窗口的 90% 或 `window - 20,000` 安全余量中较早者——会把旧历史替换为模型写的摘要并保留最新工作。触线会告警，旧 transcript 归档在该行的 session 目录，只追加日志仍保存每一轮。
 
 这些保证的边界、以及维持它们要付出什么代价，见
 [docs/safety.md](docs/safety.md)。PEARL 为什么长成这个形状，见
@@ -105,16 +104,14 @@ pearl-chat "summarize this repo"
 
 ## 成本与速度
 
-账单是每一轮重发内容之和，不只是窗口大小。PEARL 用确定性的规则压低它，而不是让模型再写一个压缩器：
+账单是每一轮重发内容之和，不只是窗口大小。PEARL 用一个小而固定的循环和一次明确的上下文重写压低它：
 
-- **稳定前缀比重写前缀便宜。** 历史在窗口的八分之三处折叠（`128k` 在 `48k` 折叠；更大的窗口每轮重发更多，本身并不省钱）。折叠是对只追加日志的投影：行写出一页 carry，旧条目变成桩，新头只付一次。桩保留 `[seq N]`，因此 `read {"seq": N}` 可恢复原始输出。没有第二次模型调用，也没有会引入新字节、破坏缓存的压缩器。
-- **重复的 read、shell 范围或 search 回指第一次答案。** runner 记住每个文件范围和搜索模式由哪个日志条目回答，包括只读 shell 读取器（如带管道或不带管道的 `sed -n`、`cat`、`head` 与 `nl`）打印的范围。完整重复会变成 `[the loop: ... already in this conversation at seq N ...]`，而 `read {"seq": N}` 可召回原始字节。`edit`、`write` 与可能写入的 shell 命令会让受影响条目失效；只读的 shell 命令保留它们，日志仍保留全部原始结果。
-- **完成的行交接它确立的事实。** 它的单行 handover 会列出改动路径（最多三个名字，其余计数）、落地提交、承诺与实际花费，以及最后确立的结论和 `next` 块里的缺口与第一个动作。下一行在轮次被折叠的位置看到这行，因此短追问不必重新调查同一棵树。
-- **每一行只为自己的树付费。** 启动声明只携带启动树的 `AGENTS.md`，并在嵌套 git checkout 处停止，因此 superproject 行不会在每一轮重发兄弟仓库的指令。在其他树中工作的行（submodule 行）会在请求之后收到一次自己树的指令与技能名，该 note 随该行折叠而消失。
-- **工具结果进入视图时只裁剪一次。** 单个结果上限 8,000 字符，search 最多返回 100 条命中且约 6 KiB 行，尾部保留可按 `seq` 寻址的原始日志条目。旧结果之后永不被重写，因此新尾之前的字节停留在 provider 缓存的位置。
-- **上行携带映射，而不是原始历史元数据。** 长 provider call id 在请求中确定性地缩短为 `c1`、`c2`……，日志保留原 id；重复指令与冗余轮次事实不再反复注入，存储的 chain of thought 也不会回放到上游。
-- **并发是实时旋钮，不是机器猜测。** 默认同时运行两条工作线，最多可用 `N` 或 `: lanes <n>` 放开到八条，同时启动时保留一个有上限的 worker 池待命。多条工作线共享端点的前缀缓存与 GPU batch，无上限的默认值主要增加排队延迟和缓存驱逐（Little 定律；vLLM Automatic Prefix Caching、SGLang RadixAttention、PagedAttention）。同一工作线上的行仍然串行；`N` 与 `: lanes` 在下一次轮询生效，无需重启。
-- **工具结果 ttl 已经可实时调节。** `t` 或 `: ttl <n>` 设置历史折叠时保留多少个最新工具输出为完整（1 到 64，默认 4）。它是折叠时的保留计数，不是墙钟过期：墙钟计时会在轮次之间重写前缀，从而丢掉缓存。
+- **稳定前缀比重写前缀便宜。** 两次压缩之间，FreeHand 行保持同一段描述性系统提示词，把每轮消息追加到尾部；mini-swe-agent oneshot 行同样追加工具 observation。因此 provider 的前缀缓存能看到稳定头部，直到固定阈值触发唯一一次摘要重写；压缩前的 transcript 归档在 `.pearl-sessions/<row>/log/outputs/`，不会丢失。
+- **完成的行交接它确立的事实。** 单行 handover 列出改动路径（最多三个名字，其余计数）、落地提交、承诺与实际花费，以及最后确立的结论。后面的行在已结束行原本的轮次位置读到这行，因此短追问不必重新调查同一棵树。
+- **每一行只为自己树的约定付费。** 系统提示词只携带该行工作根的 `AGENTS.md` 与技能名，并在嵌套 git checkout 处停止；superproject 行不带兄弟仓库的指示，submodule 行收到自己树的指示。
+- **工具结果只在进入线上时截断一次。** FreeHand bash 把完整输出保存在该行 session 的 `log/outputs/`，展示时在 40,000 字符以上做中段截断；read/search 有自己的预算；mini-swe-agent 的 observation 超过 10,000 字符时保留首尾各 5,000 并写 `elided_chars`。完整结果仍可按 `seq` 从日志读取。
+- **状态栏读一分钟，而不是一帧噪声。** 上下文填充显示一分钟内的最大值，因为风险在于越过压缩线；缓存命中率、TTFT 与解码速率显示一分钟平均值，同时各自保留一分钟内最差样本用于告警——缓存低于 90%、TTFT 大于等于 3 秒、解码速率小于等于 200 token/s——这样一次冷轮或慢轮不会被平均掉。一分钟内没有样本时保持最后一次读数，而不是掉回零。
+- **并发是实时旋钮，不是机器猜测。** 默认同时运行两条工作线，最多可用 `N` 或 `: lanes <n>` 放开到八条，同时启动时保留一个上限 worker 池待命。多条工作线共享端点的前缀缓存与 GPU batch，因此无上限默认值主要增加排队延迟和缓存驱逐（Little 定律；vLLM Automatic Prefix Caching、SGLang RadixAttention、PagedAttention）。同一工作线上的行仍然串行；`N` 与 `: lanes` 在下一次轮询生效，无需重启。
 
 ## 家族
 
@@ -126,21 +123,21 @@ pearl-chat "summarize this repo"
 | Crate | 角色 | 仓库 |
 |-------|------|------|
 | `pearl-agent` | 产品：队列、界面、runner | [仓库](https://github.com/OverbearingPearl/pearl-agent) |
-| `pearl-core` | 扁平任务队列、固定工作线与状态机 | 本工作区 |
+| `pearl-core` | 扁平任务队列、line 模型与状态机 | 本工作区 |
 | `pearl-cost` | 每轮账单与累计花费 | 本工作区 |
-| `pearl-gauge` | 界面读取的窗口占用、折叠与花费 | 本工作区 |
+| `pearl-gauge` | 界面读取的上下文填充、一分钟读数与花费 | 本工作区 |
 | `pearl-settings` | 设置项、候选目录与 dialect 阶梯 | 本工作区 |
-| `pearl-context` | 上下文压缩与前缀缓存策略 | 本工作区 |
+| `pearl-context` | 模型上下文窗口、压缩预算与前缀缓存策略 | 本工作区 |
 | `pearl-runtime` | 共享句柄、工作线协调与 worker 生命周期 | 本工作区 |
 | `pearl-image` | 图片证据与请求用的图片部件 | 本工作区 |
 | `pearl-instructions` | 树为其中的工作携带的 `AGENTS.md` 指示 | 本工作区 |
 | `pearl-skills` | 树与 pearl 的 home 提供的 `SKILL.md` 技能 | 本工作区 |
-| `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
-| `pearl-runner` | 把队列干空的循环 | 本工作区 |
+| `pearl-log` | 只追加日志与 handover 投影 | 本工作区 |
+| `pearl-runner` | 普通行与 oneshot 行循环（现阶段分别沿用 FreeHand 与 mini-swe-agent）、派发、worktree 与 line 并发 | 本工作区 |
 | `pearl-host` | 场景宿主的嵌入门面：一次运行与结构化结果 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
 | `pearl-sandbox` | shell 的 OS 沙箱隔离 | 本工作区 |
-| `pearl-git` | worktree、工作位置、忽略规则与行提交 | 本工作区 |
+| `pearl-git` | worktree、submodule/superproject 拓扑、工作位置、忽略规则与行提交 | 本工作区 |
 | `pearl-ui` | PEARL 产品界面：队列列表、报告、按键与遥测 | 本工作区 |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | 模型定价、折扣与花费估算 | money 工作区 |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | 账户余额与积分查询 | money 工作区 |

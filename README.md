@@ -44,8 +44,9 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ```
 
 `pearl` with no argument opens the surface: a flat list you edit by keyboard.
-`a` appends, `␠` starts or pauses, `!` resumes every stopped row (paused rows
-and waiting questions), `c` cancels a live row or drops a finished one.
+`a` adds a FreeHand task row, `o` opens the oneshot picker, `␠`
+starts or pauses, `!` resumes every stopped row (paused rows and waiting
+questions), `c` cancels a live row or drops a finished one.
 Reverting is git's job: there is no undo key, because a finished line is a git
 commit. The full key list and every launch flag live in
 [docs/keys.md](docs/keys.md).
@@ -87,25 +88,29 @@ pearl-chat "summarize this repo"
   sibling submodule baselines never dispatch to each other, and every target is
   a baseline. When those rows settle the line that dispatched opens one continuation that
   reviews their answers; a dispatch batch member never opens a row of its own
-  (ADR 189). Cautious flow (the default) keeps the rows it was given: a
-  row cut off by its ceiling stops and leaves the line to the human, and no
-  line is routed or forked on its own. Aggressive flow (`A` switches to it)
-  runs without a human: the row answers its own `ask` and `request_image`
-  calls, and a row cut off by its round ceiling opens the next row on the
-  same line by itself for as long as the chain it stands in has budget left —
-  titled after the chain root and capped at 4 rows and 4,000,000 uplink tokens
-  — past which the cut row completes and no further row opens (ADRs 188, 207,
-  212); a commit row never opens one (ADR 208).
-  Both flows give an ordinary row the same budget: the status line asks it to
-  conclude from round 8 and forces an answer at round 16 (ADR 209). A oneshot row (`o`) instead
-  settles inside itself, bounded only by its typed round, fresh-token and --
-  when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
-  always lands on the line under the cursor, running or not. Multiple lines
-  show a coloured overview strip with
-  `●running ▶runnable ○held` counts per line, and the runner creates each
-  workline's worktree on first use. A superproject line refuses writes inside a
-  submodule and commits only its own paths, never unrelated dirty files or
-  submodule gitlinks.
+  (ADR 189). Normal task rows (`a`/`i`) currently follow FreeHand's loop: its system
+  prompt, an editable transcript at
+  `.pearl-sessions/<row>/transcript.json`, bash plus Pearl's product tools, a
+  `[harness]` status line after every turn, and an ending when the model
+  replies with no tool calls. Oneshot rows (`o`) currently follow mini-swe-agent's loop:
+  one `bash` tool, JSON observations, format-error retries and the
+  `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel; a oneshot settles inside
+  its own row, dispatching nothing and opening no rows except its merge back
+  to the baseline, and is bounded by the round, fresh-token and (when a cost
+  unit is known) spend ceilings the human types, all starting at `∞`. A
+  normal row has no hidden round nudge and no automatic continuation.
+  Context is a fact about the model, not a knob: the window is resolved from
+  the model id -- with family and house fallbacks and provider-overflow
+  learning -- and the fixed compression line is the earlier of 90% of the
+  window and the window less 20,000 safety tokens. Reaching it alerts the row
+  and replaces older history with a model-written summary while keeping the
+  newest work; the status bar always shows the fixed window and the current
+  fill, and no key or setting changes it. `a` always lands on the line under
+  the cursor, running or not. Multiple lines show a coloured overview strip
+  with `●running ▶runnable ○held` counts per line, and the runner creates
+  each workline's worktree on first use. A superproject line refuses writes
+  inside a submodule and commits only its own paths, never unrelated dirty
+  files or submodule gitlinks.
 - Every operation class — edit, write, shell — confined by the host OS on
   macOS, Linux and Windows; a row commits through Pearl's commit tool on its
   line's branch. The tool asks the model to write a meaningful commit message
@@ -124,8 +129,11 @@ pearl-chat "summarize this repo"
 - A protocol-neutral provider contract with OpenAI-compatible chat completions,
   OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`
   wires: DeepSeek first (default `deepseek-flash` on `https://api.deepseek.com`), any compatible endpoint by URL.
-- Fold as projection: the row writes the page the next request carries, with no
-  second model call and nothing dropped from the log.
+- Context is a model fact, not a setting: the one fixed policy -- 90% of the
+  window or the window less 20,000 safety tokens, whichever is earlier --
+  replaces older history with a model-written summary and keeps the newest
+  work. Reaching the line raises an alert, the old transcript is archived
+  under the row's session directory, and the append-only log keeps every turn.
 
 The guarantees, their cost and the boundaries are in
 [docs/safety.md](docs/safety.md). The reason PEARL exists is in
@@ -134,45 +142,38 @@ The guarantees, their cost and the boundaries are in
 ## Cost and speed
 
 The bill is the sum of what every round re-sends, not the size of the window
-alone. PEARL keeps that sum down with deterministic rules rather than a
-model-written compressor:
+alone. PEARL keeps that sum down with a small fixed loop and one deliberate
+context rewrite:
 
-- **A stable prefix is cheaper than a rewritten one.** History folds at three
-  eighths of the window (`128k` folds at `48k`; a larger window re-sends more
-  on every round, so it is not a cost saving by itself). Folding is a projection
-  over the append-only log: the row writes one carry page, older entries become
-  stubs, and the new head is paid once. A stub keeps its `[seq N]`, so
-  `read {"seq": N}` restores the original output. There is no second model call,
-  and no compressor that would add fresh bytes and break the cache.
-- **A repeated read, shell range or search points at its first answer.** The
-  runner remembers which log entry answered each file range and search
-  pattern, including ranges printed by read-only shell readers such as
-  `sed -n` (piped or not), `cat`, `head` and `nl`. A complete repeat becomes
-  `[the loop: ... already in this conversation at seq N ...]`, and
-  `read {"seq": N}` recalls the original bytes. `edit`, `write` and a shell
-  command that may write invalidate the affected entries; a shell command
-  that only looks keeps them, and the log still keeps every original result.
+- **A stable prefix is cheaper than a rewritten one.** Between compressions a
+  normal row keeps the same descriptive system prompt and appends each turn's
+  messages to the tail; an oneshot row appends tool
+  observations the same way. Provider prefix caching therefore sees a stable
+  head until the fixed threshold forces one summary, and the pre-summary
+  transcript is archived under `.pearl-sessions/<row>/log/outputs/` rather
+  than lost.
 - **A finished row hands on what it established.** Its one-line handover names
-  the paths it changed (the first three, with the rest counted), the commits it
-  landed, promised versus spent, and the last line it established with any
-  `next` gap and first move. The next row sees that line where the rounds were
-  folded, so a short follow-up does not re-investigate the same tree.
-- **Each row pays only for its own tree's contract.** The launch statement
-  carries the launch tree's `AGENTS.md` files and stops at a nested git
-  checkout, so a superproject row does not re-send a sibling repository's
-  instructions on every round. A row working in another tree (a submodule
-  line) receives that tree's own instructions and skill names once, in a note
-  after its request that folds away with the row.
-- **Tool results are bounded when they enter the view.** One result is capped
-  at 8,000 characters, search returns at most 100 matches and about 6 KiB of
-  lines, and the tail keeps the original log entry addressable by `seq`. Old
-  results are never rewritten afterwards, so bytes before the new tail stay
-  where the provider cached them.
-- **The wire carries mappings, not raw history metadata.** Long provider call
-  ids are shortened deterministically (`c1`, `c2`, ...) for the request while
-  the log keeps the original ids. Repeated instructions and redundant round
-  facts are not re-injected, and stored chain of thought is not replayed
-  upstream.
+  the paths it changed (the first three, with the rest counted), the commits
+  it landed, promised versus spent, and the last line it established. A later row reads that handover where the settled
+  row's rounds stood, so a short follow-up does not re-investigate the same
+  tree.
+- **Each row pays only for its own tree's contract.** The system prompt carries
+  the row root's `AGENTS.md` files and skill names and stops at a nested git
+  checkout, so a superproject row does not carry a sibling repository's
+  instructions and a submodule row receives its own.
+- **Tool results are bounded once at the wire edge.** FreeHand bash keeps full
+  output in its session's `log/outputs/` and shows a middle-truncated view
+  above 40,000 characters; file reads and searches have their own budgets; a
+  mini-swe-agent observation above 10,000 characters keeps 5,000 from each
+  end with `elided_chars`. The log still keeps the full result addressable by
+  `seq`.
+- **The status row reads one minute, not one noisy frame.** Context fill shows
+  the minute's maximum, because the risk is crossing the compression line;
+  cache share, TTFT and decode rate show the minute's average. Each keeps the
+  minute's worst sample for its alert -- cache below 90%, TTFT at or above
+  3 seconds, decode at or below 200 tokens/s -- so a cold or slow round is not
+  averaged out of the warning. A minute with no sample keeps the last reading
+  instead of dropping to zero.
 - **Concurrency is a live knob, not a machine guess.** Two work lines run by
   default and up to eight can be allowed with `N` or `: lanes <n>`, while the
   launch keeps a capped worker fleet ready. Lines share the endpoint's prefix
@@ -180,10 +181,6 @@ model-written compressor:
   cache eviction (Little's law; vLLM Automatic Prefix Caching, SGLang
   RadixAttention, PagedAttention). Rows on one line stay serial; `N` and
   `: lanes` take effect on the next poll without a restart.
-- **The tool-result ttl is already live.** `t` or `: ttl <n>` sets how many
-  newest tool outputs ride whole when history folds (1 to 64, default 4). It is
-  a fold-time retention count, not a wall-clock expiry: a wall-clock timer
-  would rewrite the prefix between rounds and throw the cache away.
 
 ## The family
 
@@ -196,21 +193,21 @@ needs.
 | Crate | Role | Repository |
 |-------|------|------------|
 | `pearl-agent` | product: queue, surface, runner | [repo](https://github.com/OverbearingPearl/pearl-agent) |
-| `pearl-core` | the flat task queue, fixed work lines and state machine | this workspace |
+| `pearl-core` | the flat task queue, the line model and state machine | this workspace |
 | `pearl-cost` | per-round bills and running cost | this workspace |
-| `pearl-gauge` | prompt fill, folds and spend read by the surface | this workspace |
+| `pearl-gauge` | context fill, one-minute readings and spend read by the surface | this workspace |
 | `pearl-settings` | knobs, candidate catalog and dialect ladder | this workspace |
-| `pearl-context` | context compression and prefix-cache policy | this workspace |
+| `pearl-context` | model context windows, compression budget and prefix-cache policy | this workspace |
 | `pearl-runtime` | shared handles, lane coordination, worker lifecycle | this workspace |
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
 | `pearl-instructions` | `AGENTS.md` instructions a tree carries for the work in it | this workspace |
 | `pearl-skills` | `SKILL.md` skills a tree and pearl's home offer | this workspace |
-| `pearl-log` | append-only log, fold as projection | this workspace |
-| `pearl-runner` | the loop that drains the queue | this workspace |
+| `pearl-log` | append-only log and handover projection | this workspace |
+| `pearl-runner` | normal-row and oneshot-row loops (currently following FreeHand and mini-swe-agent), dispatch, worktree and line concurrency | this workspace |
 | `pearl-host` | embedding face for scenario hosts: one run, structured outcome | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-sandbox` | OS confinement for the shell | this workspace |
-| `pearl-git` | worktrees, places, ignore rules and row commits | this workspace |
+| `pearl-git` | worktrees, submodule/superproject topology, places, ignore rules and row commits | this workspace |
 | `pearl-ui` | the PEARL product surface: queue list, report, keys, telemetry | this workspace |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |

@@ -53,14 +53,14 @@ Automatic rules remove most manual line work:
     A task naming only its own line leaves the row where it is, and the origin
     checkout's own paths keep the row on its line (ADR 195).
   - When every row dispatched by a line has settled, that origin line opens one
-    continuation row that reviews their answers (ADRs 192, 199). A dispatch onto a line the chain
-    already visited is a no-op, and a coordinator row cut off by its ceiling is
-    continued by the same ceiling rule as any aggressive row (ADR 207).
+    continuation row that reviews their answers (ADRs 192, 199). A dispatch onto
+    a line the chain already visited is a no-op; a dispatch batch member never
+    opens a row of its own (ADR 189).
   On a workline forked with `L`, or on a row already dispatched, the text runs
   exactly as written -- naming several baselines never blocks sending. A row
   still never writes into another repository.
 - A merge row is a git merge hosted on the target baseline; it is never a
-  dispatch continuation and does not start a ping-pong.
+  dispatch continuation and opens no dispatch batch.
 - A running line does not fork by itself: adding a task to it appends to its
   serial queue, as on any other line. Parallel work is asked for with `L`, or
   with `l` + `L` on the line to fork.
@@ -86,13 +86,14 @@ commit-msg hook judges every commit. When a commit call omits its message, the
 tool asks the active model to write one from the diff and recent history; an
 explicit message still overrides it. Worktree removal stays conservative.
 
-- `a` adds a task on the line under the cursor -- the header names its line, a
-  row names its own -- just after the focused row when the cursor rests on one;
-  `i` puts one at the front; `r` rewrites a live objective; `s` steers or
-  answers; `o` opens the oneshot picker (model, effort, window, ttl, typed
-  round, fresh-token and spend ceilings -- the spend ceiling only when a cost
-  unit is known -- all ceilings starting at `∞`, the flow fixed aggressive,
-  then the task).
+- `a` adds a normal FreeHand task on the line under the cursor -- the header
+  names its line, a row names its own -- just after the focused row when the
+  cursor rests on one; `i` puts one at the front; `r` rewrites a live
+  objective; `s` steers or answers; `o` opens the oneshot picker (model,
+  effort, typed round, fresh-token and spend ceilings -- the spend ceiling
+  only when a cost unit is known -- all ceilings starting at `∞`), then the
+  task. A oneshot row currently follows mini-swe-agent's loop and settles
+  inside itself.
 - `Tab` cycles the queue through `all lines`, `non-empty lines` and `running
   lines`; the queue's rule names the current view (`view:all lines`) and its
   right-hand hint carries `Tab view` beside the keys that move the queue,
@@ -148,46 +149,23 @@ explicit message still overrides it. Worktree removal stays conservative.
   stay pinned. The footer names the current view. `l` opens the full scrollable
   picker with `[x-y/N]` range, and the `+N more · l list` tail means the rest
   is one keystroke away.
-- The top status bar keeps global readings only (model, effort, flow, window,
-  tool-result ttl, live lane count, key style, the latest round's cache share,
-  memory, balance, spend); it does not repeat worktree/branch/line. `t` cycles
-  the ttl and `N` cycles the lane count; `: ttl <n>` and `: lanes <n>` name a
-  value directly. Both take effect on the next poll or fold, without a
-  restart, and `S` keeps them with the other settings.
-  Those live in line group headers (`❯ ▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`)
-  and the report.
+- The top status bar keeps global readings only: model, effort, fixed context
+  fill/window (`ctx 48k/128k`, alert-styled at the compression line), live lane
+  count, key style, one-minute cache share, TTFT, decode rate, memory, balance
+  and spend; it does not repeat worktree/branch/line. `N` cycles the lane count
+  and `: lanes <n>` names a value directly; it takes effect on the next poll
+  without a restart, and `S` keeps it with the other settings. The context
+  window is a fact about the model: neither a key nor a setting can change it.
+  One-minute readings are sticky: context fill is the minute's maximum,
+  cache/TTFT/decode are the minute's averages, and the minute's worst sample
+  still turns the reading into an alert (cache below 90%, TTFT at or above 3
+  seconds, decode at or below 200/s). With no sample in the minute the last
+  reading stays. A balance below 10 in its own currency takes the alert style
+  on the money; no reading carries a warning glyph.
+  Line/branch/worktree facts live in line group headers
+  (`❯ ▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`) and the report.
 
-## Flow modes
 
-The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
-`caut(A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
-(`A`) flashes that header item inverted for one second via the shared
-`pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
-`:mode cautious` (default) keeps the rows you gave it: it stops a row at its
-ceiling and leaves the line to the human, and waits for the human to answer
-questions. `:mode aggressive` runs without a human: it answers the row's own
-`ask` and `request_image` calls, and tells the model not to hand a decision
-back. A row cut off by its round ceiling opens the next row on the same line
-by itself, within a chain budget of 4 rows and 4,000,000 uplink tokens
-(ADR 207, 212); a commit row opens none (ADR 208). Both modes give an ordinary row
-the same budget: the status line asks it to conclude from round 8 and forbids
-tools at round 16 (ADR 209). Neither mode changes where a task lands: `a` puts the row on
-the line under the cursor either way, and `L` and `l` remain available. The
-mode is saved with `S`. `L` flashes the new `line:<name>` badge inverted in the
-queue's top-left for one second.
-
-`o` opens a oneshot row: fixed to the aggressive pace, but it must settle
-inside its own row, opening no new rows and dispatching nothing except its
-merge back to the baseline. The picker takes model, effort, window, ttl and
-three typed numeric ceilings -- rounds, uplink fresh tokens with cache
-excluded, and spend only when a cost unit is known from settings, the live
-balance or a rate card. Every ceiling starts at `∞`; `0`, a negative number or
-an infinity word (`∞`, `inf`, `infinity`, `unlimited`, `none`, `-`) mean `∞`.
-Rounds and tokens are positive integers, spend is a positive decimal (up to
-nine fractional places) with its unit, and invalid input is refused and stays
-in the prompt. With infinite ceilings the row finishes by itself or fails on a
-provider or network error; no harness limit interrupts it. Spend is compared
-only in its own unit and never converted.
 - One line belongs to exactly one git repository. A baseline line runs in that
   repository's checkout; a workline cuts its worktree from the same
   repository's HEAD and merges back into its baseline. A superproject line
@@ -272,6 +250,32 @@ keeps its full-width punctuation. There is no undo key: a finished line is a
 git commit, and reverting a move, a row or its files is git (`reset`,
 `revert`, `restore`).
 
+## Row kinds and context
+
+`a` and `i` add normal task rows. They currently follow FreeHand's control flow: FreeHand's
+system prompt (`{transcript_path}` points at the row's
+`.pearl-sessions/<row>/transcript.json`, `{image_part}` follows the provider
+dialect), an editable transcript adopted before the next request and mid-turn,
+Pearl's product tools plus bash, a `[harness]` status line after every turn,
+and an end when the assistant replies without tool calls.
+
+`o` adds a oneshot row. It currently follows mini-swe-agent's control flow: one system
+message, mini's instance prompt, the single `bash` tool, JSON observations
+with 5k/5k elision above 10,000 characters, format-error retries that stop
+after three consecutive failures, and the
+`COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel. It never asks a human,
+dispatches, or opens a row except its merge back to the baseline. The ceilings
+are the ones typed in the picker; they all start at `∞`.
+
+Both kinds use the same fixed context policy. The window comes from the model
+id (exact table, family fallback, house fallback, then a conservative default;
+a provider overflow refusal can lower it for the row). The compression line is
+`min(90% of window, window - 20,000)`; reaching it raises a notice and a queue
+alert, then a model-written summary replaces older history while the newest
+work stays intact. The status bar writes the fixed window and the fill; no key or setting
+changes it. The log keeps the full record and the row's session directory
+archives the transcript before compaction.
+
 ## The command line
 
 `pearl run` is the one task you fire and forget; `pearl queue` is the same
@@ -307,8 +311,8 @@ ignored by git.
 reach past this machine, and nothing else about the boundary moves — writes
 still land only under the workspace and the scratch roots. It is not a setting,
 nothing remembers it, and no task can ask for it. A launch that carries it says
-so where you read: `net:on` in the header beside the write boundary, a sentence
-in the ground the model is born with, and the launch mark in the log.
+so where you read: `net:on` in the header beside the write boundary, and the
+launch mark in the log.
 
 Without it the sandbox keeps what it always kept: on macOS the loopback, on
 Linux and Windows nothing at all, which is the price of primitives that cannot

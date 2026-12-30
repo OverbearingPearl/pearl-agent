@@ -87,11 +87,12 @@ on the numbers the round reached.
 - **Process**: remove needless intervention -- forced steps, extra rounds,
   ceremonial calls, checks nobody asked for.
 - **Multi-round**: improve the round loop and what passes between rounds
-  (handover, steering, fold boundary), so each round starts from what the last
+  (handover, steering, compaction boundary), so each round starts from what the last
   established.
-- **Context compression**: fold policy, seam stability, tail budget, bounded
-  tool output and their algorithm; a fold is a projection, never a second model
-  call.
+- **Context compression**: the model-derived window, the fixed 90% / 20k
+  threshold, summary checkpoints, tail retention, bounded tool output and their
+  algorithm; the log stays append-only and the transcript is archived before a
+  summary replaces older history.
 - **BDD/TDD execution**: run the right level at the right time, with the right
   frequency, scope and technique. Narrow per-change stories (`gwt!` in
   `crates/<unit>/tests/`); the whole `make test` before settling; never re-run
@@ -157,11 +158,20 @@ departure answers a measured failure, not a fear.
   no plan, move list, workflow, reading strategy or reminder; conventions are
   named by path, read when the task calls for them, never pasted into the
   prefix. Keep the statement byte-stable for the life of a log.
-- **Let the model manage its context; keep only a meter at the tail.** The model
-  may rewrite what it carries; a fold is a projection, never a second model
-  call. After each turn it sees one short status line -- turn, context size,
-  tokens with the cached share, cost, elapsed -- appended last so every earlier
-  byte stays cached. A finished row travels as one handover line.
+- **Two fixed profiles, chosen by row kind.** Normal (`a`/`i`) rows port FreeHand
+  verbatim: FreeHand's prompt, editable `transcript.json`, product tools plus
+  bash, a status line after every turn, and a reply without tools as the end.
+  Oneshot (`o`) rows port mini-swe-agent verbatim: one bash tool, JSON
+  observations, format-error retries and the submission sentinel. Measure each
+  profile separately; never reintroduce hidden round nudges, mode switches or
+  automatic ceiling continuations.
+- **Give the model an editable transcript and one explicit compression
+  checkpoint.** The model may rewrite what it carries; at the fixed 90% / 20k
+  line the runner writes one structured summary, keeps the newest tail and
+  archives the old transcript. After each turn the model sees one short status
+  line -- turn, context size, tokens with the cached share, cost, elapsed --
+  appended last so every earlier byte stays cached. A finished row travels as
+  one handover line.
 - **Keep the tool surface small and the loop honest.** One general tool (`bash`)
   where it will do; each tool description is a sentence. Results return verbatim
   within a bound: output truncated once at the wire edge (head and tail, full
@@ -171,7 +181,7 @@ departure answers a measured failure, not a fear.
   finish call where the protocol requires one.
 - **Guarantee in the runtime what the prompt would otherwise ask for.**
   Budgets, round limits, timeouts, retries, the sandbox, bounded output, a safe
-  fold fallback and an honest bill belong in the loop. A nudge added after a
+  summary fallback and an honest bill belong in the loop. A nudge added after a
   failed run is in the wrong place: remove the failure or enforce the guarantee.
   A prompt rule is paid every turn and cannot be trusted to hold.
 - **Measure a prompt change against the baseline.** Compare rounds, outcome,
@@ -241,8 +251,8 @@ not throughput alone.
 ### Token cost
 
 - **Raise the cache-hit share**: keep a byte-stable prefix, append rather than
-  rewrite, keep the fold seam stable, keep volatile text (status line,
-  timestamp) at the end.
+  rewrite, keep the compaction seam deliberate and archived, keep volatile text
+  (status line, timestamp) at the end.
 - **Reduce upload**: send less history, bound tool output tighter, carry a
   finished row as one handover line instead of replaying its rounds.
 - **Reduce download**: prompt for concise answers and fewer ceremonies, no
@@ -250,7 +260,7 @@ not throughput alone.
 
 ### JSONL log size
 
-- Keep the log append-only and folded as a projection, never edited.
+- Keep the log append-only; replay projects settled rows to handovers, never edits the source.
 - Pack large text, store references instead of duplicating blobs, keep the index
   separate; each entry carries only what a reader needs.
 - Compare bytes for the same work, not a log that now records less.

@@ -207,6 +207,8 @@
 | 0208 | [Why a commit row opens no continuation](0208-why-a-commit-row-opens-no-continuation.md) | Accepted. Amends [207](0207-why-the-ceiling-continues-a-row-and-an-answer-does-not.md) |
 | 0209 | [Why both flows share one round budget](0209-why-both-flows-share-one-round-budget.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md), |
 | 0210 | [Let a merge-commit row run the commit hand-off](0210-let-a-merge-commit-row-run-the-commit-hand-off.md) | Accepted. Amends [196](0196-leave-a-row-s-uncommitted-paths-to-the-next-row-on-its-line.md) |
-| 0211 | [Halve the repeated context budgets](0211-halve-the-repeated-context-budgets.md) | Accepted |
-| 0212 | [Name a continuation after its chain root and settle the cut row first](0212-name-a-continuation-after-its-chain-root-and-settle-the-cut-row-first.md) | Accepted |
+| 0211 | [Halve the repeated context budgets](0211-halve-the-repeated-context-budgets.md) | Accepted. Amended by |
+| 0212 | [Name a continuation after its chain root and settle the cut row first](0212-name-a-continuation-after-its-chain-root-and-settle-the-cut-row-first.md) | Accepted. Amends [207](0207-why-the-ceiling-continues-a-row-and-an-answer-does-not.md), |
+| 0213 | [Remove flow modes and port FreeHand and mini-swe-agent verbatim](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md) | Accepted. Supersedes the aggressive/cautious split of |
+| 0214 | [Make context compression fixed and model-derived, and split line and submodule modules](0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md) | Accepted. Amends |
 

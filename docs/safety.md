@@ -33,8 +33,10 @@ systems, with nothing for you to install:
   stays conservative: Pearl reclaims only an empty workline whose branch has
   landed and whose checkout is clean, and never removes a baseline, unmerged or
   dirty work (ADRs 138, 139, 142).
-- **Visibility**: the status row shows the window's fill and its fold count
-  while work runs, so a fold is never a silent forgetting.
+- **Visibility**: the status row shows the model's fixed context window and
+  current fill, alerting at the compression line, so older history is never
+  silently summarized out of sight; the row's session keeps the
+  pre-summary transcript.
 - **Reach**: git already holds the commit, the branch and the worktree. `c` on
   a finished row only withdraws it from the list, not the branch or worktree;
   a workline's work lands by merge into its own repository's baseline and its
