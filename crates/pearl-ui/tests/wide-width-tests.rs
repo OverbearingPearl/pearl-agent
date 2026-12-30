@@ -3,8 +3,9 @@
 //! The mode is settled once per process, so this lives in its own test binary
 //! and sets `PEARL_AMBIGUOUS_WIDTH` before anything measures a column.
 
+use crossterm::event::KeyCode;
 use pearl_core::Queue;
-use pearl_ui::{App, fit, snapshot};
+use pearl_ui::{App, fit, key, snapshot};
 
 #[test]
 fn given_a_wide_console_when_the_help_card_is_drawn_then_the_rounded_edge_lands_inside_the_window()
@@ -102,4 +103,37 @@ fn given_a_wide_console_when_a_report_holds_a_table_then_its_columns_stay_aligne
             "a wide-mode report line ran past the window: {line:?}"
         );
     }
+}
+
+#[test]
+fn given_a_wide_console_when_the_files_card_is_drawn_then_every_path_and_edge_stays_inside_the_window()
+ {
+    unsafe { std::env::set_var("PEARL_AMBIGUOUS_WIDTH", "wide") };
+    let queue = Queue::new();
+    let (id, _) = queue.append("halve the files screen");
+    queue
+        .changed_to(
+            id,
+            vec![
+                "crates/pearl-ui/src/app/文件.rs".into(),
+                "crates/pearl-ui/src/surface.rs".into(),
+            ],
+        )
+        .unwrap();
+    queue.focus_on(id).unwrap();
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('f')));
+    let shot = snapshot(&app, 100, 12);
+    for line in shot.frame.lines() {
+        assert!(
+            fit::width_of(line) <= 100,
+            "a wide-mode files line ran past the window ({:?} columns):\n{line}",
+            fit::width_of(line)
+        );
+    }
+    assert!(
+        shot.frame.contains("╰─ 2 files") && shot.frame.contains("─╯"),
+        "the files card lost its rounded footer:\n{}",
+        shot.frame
+    );
 }

@@ -1670,3 +1670,61 @@ gwt! {
         assert!(head.contains("dec 250/s"), "the healthy decode rate is missing: {head:?}");
     }
 }
+
+gwt! {
+    given "a settled row has changed more files than the card lists"
+    when "the user opens f on it"
+    then "the card frames every row, dims the directory, and keeps the count and scroll range honest against the overflow note" {
+        use ratatui::style::Modifier;
+
+        let queue = Queue::new();
+        let (id, _) = queue.append("halve the files screen");
+        queue.start(id).unwrap();
+        queue.complete(id, "done").unwrap();
+        let paths: Vec<String> = (0..12)
+            .map(|i| format!("crates/pearl-ui/src/app/file{i}.rs"))
+            .collect();
+        queue.changed_to(id, paths).unwrap();
+        queue.commits_to(id, Some(2)).unwrap();
+        queue.focus_on(id).unwrap();
+        let mut app = App::new(queue);
+        app.handle_key(key(KeyCode::Char('f')));
+        let drawn = screen(&app, 100, 16);
+        assert!(
+            drawn.contains("files  ✓ halve the files screen"),
+            "the heading lost its state badge or title:\n{drawn}"
+        );
+        let first = drawn.lines().nth(1).expect("first body row");
+        assert!(
+            first.contains("│ · crates/pearl-ui/src/app/file0.rs"),
+            "the first path is not bulleted and framed:\n{drawn}"
+        );
+        assert!(
+            drawn.contains("… 4 more") && drawn.contains("git status in the worktree"),
+            "the overflow note is missing:\n{drawn}"
+        );
+        assert!(
+            drawn.contains("╰─ showing 8 of 12 files · 2 commits"),
+            "the footer lost its rounded corner, counts or summary:\n{drawn}"
+        );
+        assert!(
+            drawn.lines().filter(|line| line.contains("│")).count() == 14,
+            "the card sides stop before the footer:\n{drawn}"
+        );
+        let dir_x = first.find("crates").unwrap() as u16;
+        let base_x = first.find("file0.rs").unwrap() as u16;
+        let (_, dir_mod) = pearl_ui::cell_style(&app, 100, 16, (dir_x, 1));
+        let (_, base_mod) = pearl_ui::cell_style(&app, 100, 16, (base_x, 1));
+        assert!(dir_mod.contains(Modifier::DIM), "the directory is not dimmed:\n{drawn}");
+        assert!(!base_mod.contains(Modifier::DIM), "the file name is dimmed:\n{drawn}");
+
+        let top = screen(&app, 100, 8);
+        assert!(top.contains("files 1-6 of 12"), "the short window lost its range:\n{top}");
+        app.handle_key(key(KeyCode::End));
+        let bottom = screen(&app, 100, 8);
+        assert!(
+            bottom.contains("files 4-8 of 12") && bottom.contains("… 4 more"),
+            "the scrolled range counted the overflow note as a file:\n{bottom}"
+        );
+    }
+}

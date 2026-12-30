@@ -199,11 +199,14 @@ explicit message still overrides it. Worktree removal stays conservative.
   it down with `Tab` or `Esc` (its words wait for `Tab` back), then press `y`
   on the row you want.
 - `v` reads the focused task's whole request; `T` shows its reasoning; `f`
-  opens the list of files git says the row touched, read from the queue on
-  every frame so a row still writing shows them as they land; the read screen's
-  keys scroll it, `y` copies the paths one per line, and `f` again or `Esc`
-  closes it (ADR 185); `1|2|3` chooses the panes; `d` opens telemetry; `?`
-  lists the keys.
+  opens a rounded card of the files git says the row touched, with the row's
+  state badge and title in the heading, each path set with its directory
+  dimmed, an overflow note when git changed more than the queue lists, and a
+  footer carrying the file and commit counts and the scroll range. The list is
+  read from the queue on every frame so a row still writing shows files as
+  they land; the read screen's keys scroll it, `y` copies the paths one per
+  line, and `f` again or `Esc` closes it (ADR 185); `1|2|3` chooses the panes;
+  `d` opens telemetry; `?` lists the keys.
 - Paste the path of a saved picture into `s`/`r` to stage it for that row;
   the draft says how many are attached, and `␛` drops them with the words.
   A model without image input refuses the picture. When a row says it needs a

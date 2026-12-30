@@ -811,7 +811,10 @@ fn picker_edit_line(
 
 /// What the row under the cursor touched: a rounded card listing the paths it
 /// changed, read from the queue on every frame so a row still writing files
-/// keeps the list current.
+/// keeps the list current. The row's state badge opens the heading, each path
+/// is set with its directory dimmed so the file name carries the line, and the
+/// footer summarizes the count and the commits while it stays put under a
+/// long list.
 fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
@@ -838,11 +841,12 @@ fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
             0,
         ),
     });
-    let heading = format!(
-        "files  {}  ({} scroll, y copies)",
-        fit::head(&title, width.saturating_sub(48)),
-        app.read_motion()
-    );
+    let signal = badge(state);
+    let hint = format!("({} scroll, y copies)", app.read_motion());
+    let lead = format!("files  {signal} ");
+    let room =
+        width.saturating_sub(card_chrome() + fit::width_of(&lead) + fit::width_of(&hint) + 2);
+    let heading = format!("{lead}{}  {hint}", fit::head(&title, room));
     let top = card_top(&heading, width, style::strong());
     if content.height == 1 {
         frame.render_widget(
@@ -873,46 +877,44 @@ fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         }),
         top_area,
     );
-    let mut body: Vec<Line<'static>> = Vec::new();
+    let room = body_area.height as usize;
+    // Each row carries the index of the file it draws, or `None` for a note or
+    // a spacer, so the footer can say which files of the list are on the glass
+    // without counting a note as a file.
+    let mut body: Vec<(Option<usize>, Line<'static>)> = Vec::new();
     if paths.is_empty() {
         let empty = match state {
             NodeState::Queued => "this row has not run yet  --  space runs it",
             NodeState::Running => "no file written yet",
             _ => "finished without touching the tree",
         };
-        if body_area.height >= 3 {
-            body.push(card_plain("", width, ratatui::style::Style::default()));
+        let pad = room.saturating_sub(1) / 2;
+        for _ in 0..pad {
+            body.push((
+                None,
+                card_plain("", width, ratatui::style::Style::default()),
+            ));
         }
-        body.push(card_plain(empty, width, style::dim()));
+        body.push((
+            None,
+            card_plain(&format!("{signal} {empty}"), width, style::dim()),
+        ));
     } else {
-        let inner = width.saturating_sub(4);
-        for path in &paths {
-            body.push(card_plain(
-                &fit::tail_path(path, inner),
-                width,
-                ratatui::style::Style::default(),
-            ));
-        }
-        if commits > 0 {
-            body.push(card_plain(
-                &format!("{commits} commit(s)"),
-                width,
-                style::dim(),
-            ));
+        for (i, path) in paths.iter().enumerate() {
+            body.push((Some(i), file_line(path, width)));
         }
         if changed > paths.len() {
-            body.push(card_plain(
-                &format!(
-                    "showing {} of {}  --  git status in the worktree names the rest",
-                    paths.len(),
-                    changed
+            let extra = changed - paths.len();
+            body.push((
+                None,
+                card_plain(
+                    &format!("… {extra} more  --  git status in the worktree names the rest"),
+                    width,
+                    style::dim(),
                 ),
-                width,
-                style::dim(),
             ));
         }
     }
-    let room = body_area.height as usize;
     app.files_page.set(room.max(1));
     app.files_total.set(body.len());
     let scrolling = body.len() > room && room > 0;
@@ -921,13 +923,22 @@ fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     } else {
         0
     };
-    let shown_end = if scrolling {
-        (at + room).min(body.len())
-    } else {
-        body.len()
-    };
+    let total_files = changed.max(paths.len());
+    let (mut first_shown, mut last_shown) = (None, None);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for (index, line) in body.iter().skip(at).take(room) {
+        if let Some(i) = index {
+            first_shown.get_or_insert(*i);
+            last_shown = Some(*i);
+        }
+        lines.push(line.clone());
+    }
+    // Keep the card's side edges down to the footer, even under the last path:
+    // a frame that stops drawing its sides halfway down reads as a broken box.
+    while lines.len() < room {
+        lines.push(card_plain("", width, ratatui::style::Style::default()));
+    }
     if body_area.height > 0 {
-        let lines: Vec<Line<'static>> = body.iter().skip(at).take(room).cloned().collect();
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
                 paint::paragraph_lines(buf, area, &lines, ratatui::style::Style::default())
@@ -935,23 +946,83 @@ fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
             body_area,
         );
     }
-    let position = if scrolling {
-        format!("{shown_end} of {} files", body.len())
+    let mut summary: Vec<String> = Vec::new();
+    if paths.is_empty() {
+        summary.push(match state {
+            NodeState::Queued
+            | NodeState::Running
+            | NodeState::AwaitingInput
+            | NodeState::Paused => String::from("no files yet"),
+            _ => String::from("0 files"),
+        });
+    } else if scrolling {
+        if let (Some(first), Some(last)) = (first_shown, last_shown) {
+            summary.push(format!(
+                "files {}-{} of {}",
+                first + 1,
+                last + 1,
+                total_files
+            ));
+        } else {
+            summary.push(format_files(total_files));
+        }
+    } else if total_files > paths.len() {
+        summary.push(format!("showing {} of {} files", paths.len(), total_files));
     } else {
-        format!("{} files", paths.len())
-    };
+        summary.push(format_files(paths.len()));
+    }
+    if !paths.is_empty() && commits > 0 {
+        summary.push(if commits == 1 {
+            String::from("1 commit")
+        } else {
+            format!("{commits} commits")
+        });
+    }
+    let left = summary.join(" · ");
     let close = format!("{} close", app.close_label());
+    let footer = card_footer_left(Some(&left), &close, width, style::dim());
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-            paint::paragraph_line(
-                buf,
-                area,
-                &card_footer(Some(&position), &close, width),
-                ratatui::style::Style::default(),
-            )
+            paint::paragraph_line(buf, area, &footer, ratatui::style::Style::default())
         }),
         foot_area,
     );
+}
+
+/// One path on the files card, set with its directory dim and its file name in
+/// ink so the eye reads the leaf first; a path too wide for the card yields
+/// its left end to `fit::tail_path`, keeping the leaf whole where it fits.
+fn file_line(path: &str, width: usize) -> Line<'static> {
+    let inner = card_inner(width);
+    let bullet = "· ";
+    let room = inner.saturating_sub(fit::width_of(bullet));
+    let shown = fit::tail_path(path, room);
+    let (dir, name) = match shown.rfind('/') {
+        Some(at) => (&shown[..=at], &shown[at + 1..]),
+        None => ("", shown.as_str()),
+    };
+    let used = fit::width_of(bullet) + fit::width_of(dir) + fit::width_of(name);
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(bullet, style::dim()),
+    ];
+    if !dir.is_empty() {
+        spans.push(Span::styled(dir.to_string(), style::dim()));
+    }
+    spans.push(Span::raw(name.to_string()));
+    if used < inner {
+        spans.push(Span::raw(" ".repeat(inner - used)));
+    }
+    spans.push(Span::styled(" │", style::border()));
+    Line::from(spans)
+}
+
+fn format_files(count: usize) -> String {
+    if count == 1 {
+        String::from("1 file")
+    } else {
+        format!("{count} files")
+    }
 }
 
 /// The request in front of the cursor, wrapped, on a screen of its own. The
@@ -1300,7 +1371,7 @@ pub(crate) const ABOUT_CARD_LINES: usize = 3;
 fn help_body(app: &App, width: usize) -> Vec<Line<'static>> {
     let lang = app.help_lang;
     let width = width.max(10);
-    let inner = width.saturating_sub(4);
+    let inner = card_inner(width);
     let mut out = about_card(lang, width);
     for (en, zh, entries) in app.help_groups() {
         out.push(Line::raw(""));
@@ -1347,8 +1418,9 @@ fn rule(cells: usize) -> String {
 /// a rule running to the far corner. The name is cut before the edge is, so a
 /// long name never pushes the box past the glass.
 fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'static> {
-    let title = fit::head(title, width.saturating_sub(5));
-    let fill = width.saturating_sub(5 + fit::width_of(&title));
+    let chrome = card_chrome();
+    let title = fit::head(title, width.saturating_sub(chrome));
+    let fill = width.saturating_sub(chrome + fit::width_of(&title));
     Line::from(vec![
         Span::styled("╭─ ", style::border()),
         Span::styled(title, paint),
@@ -1356,23 +1428,49 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
     ])
 }
 
+/// Columns the rounded top edge spends before and after its title: `╭─ `, the
+/// space before `╮`, and the corner itself. `╭`, `─` and `╮` are East Asian
+/// Ambiguous, so a console that draws them two columns wide spends more here
+/// than the narrow count says.
+fn card_chrome() -> usize {
+    fit::width_of("╭─ ") + 1 + fit::char_width('╮')
+}
+
+/// Columns a row inside the card has for words, after the two side borders.
+fn card_inner(width: usize) -> usize {
+    width.saturating_sub(fit::width_of("│ ") + fit::width_of(" │"))
+}
+
 /// A card's bottom edge with one line of text inside it: a notice on the
 /// left and the style's close key on the right. The rule still runs to the
 /// corners, so the screen keeps its rounded frame even when it has something
 /// to say.
 fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
-    if width < 8 {
+    card_footer_left(left, right, width, style::notice())
+}
+
+/// A card's bottom edge whose left words wear `paint` instead of the notice
+/// style: the files and read cards put a quiet count there, while the picker
+/// and the key screen keep the notice their hints carry.
+fn card_footer_left(
+    left: Option<&str>,
+    right: &str,
+    width: usize,
+    paint: ratatui::style::Style,
+) -> Line<'static> {
+    let edges = fit::width_of("╰─ ") + fit::width_of(" ─╯");
+    if width < edges + 2 {
         return card_bottom(width);
     }
-    let room = width.saturating_sub(6);
+    let room = width.saturating_sub(edges);
     let right = fit::head(right, room);
     let rw = fit::width_of(&right);
     let left_room = room.saturating_sub(rw + 2);
     let left = fit::head(left.unwrap_or(""), left_room);
     let lw = fit::width_of(&left);
-    let mut spans = vec![Span::styled("╭─ ", style::border())];
+    let mut spans = vec![Span::styled("╰─ ", style::border())];
     if lw > 0 && rw > 0 {
-        spans.push(Span::styled(left, style::notice()));
+        spans.push(Span::styled(left, paint));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(
             rule(room.saturating_sub(lw + rw + 2)),
@@ -1381,7 +1479,7 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(right, style::dim()));
     } else if lw > 0 {
-        spans.push(Span::styled(left, style::notice()));
+        spans.push(Span::styled(left, paint));
         spans.push(Span::styled(rule(room.saturating_sub(lw)), style::border()));
     } else if rw > 0 {
         spans.push(Span::styled(
@@ -1399,11 +1497,10 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
 
 /// A card's bottom edge, as wide as its top.
 fn card_bottom(width: usize) -> Line<'static> {
-    // `─` is East Asian Ambiguous: a console that draws it two columns wide
-    // needs half as many to fill the same row.
+    let corners = fit::char_width('╰') + fit::char_width('╯');
     Line::from(vec![
         Span::styled("╰", style::border()),
-        Span::styled(rule(width.saturating_sub(2)), style::border()),
+        Span::styled(rule(width.saturating_sub(corners)), style::border()),
         Span::styled("╯", style::border()),
     ])
 }
@@ -1435,7 +1532,7 @@ fn card_row(keys: &str, text: &str, inner: usize) -> Line<'static> {
 
 /// A row with no key gutter: the about card's tagline.
 fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'static> {
-    let inner = width.saturating_sub(4);
+    let inner = card_inner(width);
     let body = fit::head(text, inner);
     let used = fit::width_of(&body);
     let mut spans = vec![
