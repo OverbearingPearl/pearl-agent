@@ -5,7 +5,8 @@ Date: 2026-12-30
 ## Status
 
 Accepted. Amends [176](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md)'s
-rule for the flash wake.
+rule for the flash wake. Amended by
+[207](0207-give-each-blink-a-full-second-and-let-the-flash-grow.md).
 
 ## Context
 

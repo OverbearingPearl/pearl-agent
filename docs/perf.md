@@ -372,7 +372,7 @@ Before this pass the screen was dominated by the status line repricing all
 it the screen sits near the cost of drawing the 40 KB report itself. The loop
 also used to wake every 33 ms with nothing running; an idle surface now asks
 for no tick at all, and a busy one keeps the 33 ms cadence. A blinking flash
-wakes once at each of its edges (three over its one-second span), and an
+wakes once at each of its edges (five over its four-second life), and an
 unanswered balance ask gets one 1 s wake, capped at three seconds for a fetch
 that never lands.
 

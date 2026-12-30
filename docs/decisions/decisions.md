@@ -203,4 +203,5 @@
 | 0204 | [Let a next block say whether its move is needed](0204-let-a-next-block-say-whether-its-move-is-needed.md) | Accepted. Amends |
 | 0205 | [Keep one spare row below the queue cursor while the list continues](0205-keep-one-spare-row-below-the-queue-cursor-while-the-list-continues.md) | Accepted. Amends [135](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md)'s |
 | 0206 | [Blink a flash three times and wake on each edge](0206-blink-a-flash-three-times-and-wake-on-each-edge.md) | Accepted. Amends [176](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md)'s |
+| 0207 | [Give each blink a full second and let the flash grow](0207-give-each-blink-a-full-second-and-let-the-flash-grow.md) | Accepted. Amends [206](0206-blink-a-flash-three-times-and-wake-on-each-edge.md). |
 

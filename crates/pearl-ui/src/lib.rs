@@ -580,24 +580,27 @@ mod tests {
         let mut app = App::new(Queue::new());
         assert!(!surface_moving(&app), "an idle screen must park");
 
+        // Three beats of 100 ms lit and 50 ms dark: the flash lives 400 ms.
+        app.flash =
+            pearl_tui::Flash::with_beats(Duration::from_millis(100), Duration::from_millis(50), 3);
         app.flash.flash("model");
         assert!(surface_moving(&app), "a flash must get its clearing tick");
         let wake = surface_tick(&app);
         assert!(
-            wake < Duration::from_millis(200),
-            "a blinking flash must wake at its next edge, not a whole second out: {wake:?}"
+            wake <= Duration::from_millis(100) && wake > Duration::from_millis(50),
+            "a blinking flash must wake at the end of its lit beat: {wake:?}"
         );
         // Between two lit beats the item is dark, but the flash is still
         // running and still owns the wake that draws the next beat.
-        std::thread::sleep(Duration::from_millis(180));
+        std::thread::sleep(Duration::from_millis(115));
         assert!(!app.flash.is_active("model"), "the flash did not go dark");
         assert!(
             surface_moving(&app),
             "a dark beat of a live flash must keep ticking"
         );
         let next = surface_tick(&app);
-        assert!(next <= Duration::from_millis(200), "{next:?}");
-        std::thread::sleep(Duration::from_millis(900));
+        assert!(next <= Duration::from_millis(50), "{next:?}");
+        std::thread::sleep(Duration::from_millis(400));
         assert!(
             !surface_moving(&app),
             "an expired flash must let the screen park again"

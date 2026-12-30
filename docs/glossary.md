@@ -243,8 +243,9 @@ cursor to a header, and `a`/`i` place into whichever line the cursor names.
 
 ### Flash
 
-A one-second inverted marker for a value that just changed, blinking three
-times inside that second. `pearl_tui::Flash` owns the timing and key; screens
+A four-second inverted marker for a value that just changed: three blinks of
+one second lit and half a second dark each. `pearl_tui::Flash` owns the timing
+and key; screens
 use it for a newly created line badge and for the header model / effort / flow
 items cycled with `m` / `e` / `A`. Opening a picker with uppercase `M` / `E`
 does not flash.

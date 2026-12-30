@@ -4711,13 +4711,15 @@ fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
 }
 
 /// A changed header item blinks rather than sitting inverted for the whole
-/// second: it lights and dims three times inside its span and is clear after.
+/// flash: it lights and dims three times, each lit beat as long as the old
+/// single flash, and is clear after the last beat.
 #[rstest]
 fn a_changed_header_item_blinks_three_times_before_it_clears() {
     use std::time::{Duration, Instant};
 
     let mut app = App::new(Queue::new());
-    app.flash = pearl_tui::Flash::with_span(Duration::from_millis(900));
+    app.flash =
+        pearl_tui::Flash::with_beats(Duration::from_millis(120), Duration::from_millis(60), 3);
     app.handle_key(key(KeyCode::Char('t')));
     assert!(
         app.flash.is_active("ttl"),
@@ -4737,14 +4739,14 @@ fn a_changed_header_item_blinks_three_times_before_it_clears() {
     let started = Instant::now();
     let mut beats = 0;
     let mut was_lit = false;
-    while started.elapsed() < Duration::from_millis(1_000) {
+    while started.elapsed() < Duration::from_millis(600) {
         let (_, modifier) = pearl_ui::cell_style(&app, 160, 24, (column, 0));
         let lit = modifier.contains(ratatui::style::Modifier::REVERSED);
         if lit && !was_lit {
             beats += 1;
         }
         was_lit = lit;
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(beats, 3, "the header item did not blink three times");
     let (_, modifier) = pearl_ui::cell_style(&app, 160, 24, (column, 0));
