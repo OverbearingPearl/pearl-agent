@@ -5,11 +5,8 @@
 crate-prefix = "pearl"
 main-crate = "pearl-agent"
 
-# The compiler this program is built with. The suite's floor is 1.85 and the
-# family's crates keep it, because they are libraries others embed; this
-# program is not, and its dependencies ask for more: uuid wants 1.89, and
-# ratatui and reqwest want 1.88.
-msrv = "1.89"
+# Everything in the family builds on the latest stable Rust.
+msrv = "1.101"
 
 # Crate layers, bottom-up. A crate may depend on its own layer or one before
 # it; every business crate must appear here or `layer-order` reports it.
