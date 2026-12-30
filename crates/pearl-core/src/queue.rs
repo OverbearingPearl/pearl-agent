@@ -1900,6 +1900,24 @@ impl Queue {
                 });
             }
             bill.turns[at].result = result;
+            bill.tool_output_chars = bill
+                .turns
+                .iter()
+                .map(|turn| turn.result.chars().count() as u64)
+                .sum();
+        }
+    }
+
+    /// Record characters of tool output that reached the model for the last
+    /// bill without a matching `Turn` (a oneshot observation, for example).
+    pub fn note_tool_output(&self, id: NodeId, chars: u64) {
+        if chars == 0 {
+            return;
+        }
+        if let Some(node) = self.tree().report_mut(id)
+            && let Some(bill) = node.bills.last_mut()
+        {
+            bill.tool_output_chars = bill.tool_output_chars.saturating_add(chars);
         }
     }
 

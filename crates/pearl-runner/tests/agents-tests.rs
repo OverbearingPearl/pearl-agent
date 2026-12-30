@@ -299,3 +299,25 @@ async fn given_a_oneshot_row_when_it_is_placed_then_it_is_not_routed_to_another_
     runner.run().await.unwrap();
     assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
 }
+
+#[tokio::test]
+async fn given_a_normal_row_with_a_tool_call_when_it_runs_then_the_bill_and_gauge_keep_the_tool_volume()
+ {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let gauge = pearl_gauge::Gauge::new();
+    let mut runner = Runner::new(Queue::new(), Recording::new(), store, "mock")
+        .with_settings(Settings::new("mock"))
+        .with_tools(dir.path(), Policy::WorkspaceWrite)
+        .with_gauge(gauge.clone());
+    let (id, _) = runner.queue.append("do the thing");
+    runner.run().await.unwrap();
+    let node = runner.queue.get(id).unwrap();
+    let chars: u64 = node.bills.iter().map(|bill| bill.tool_output_chars).sum();
+    assert!(chars > 0, "the bill kept no tool-output characters");
+    assert_eq!(
+        gauge.tool_output_chars(),
+        chars,
+        "the live gauge and the settled bill disagree"
+    );
+}

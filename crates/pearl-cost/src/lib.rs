@@ -365,6 +365,11 @@ pub struct Bill {
     /// back. Empty for a round that answered without calling a tool.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<Turn>,
+    /// Characters of tool results that entered the model's context in this
+    /// round. Kept beside the tokens because a cache hit rate says nothing
+    /// about how much raw output the model was made to read.
+    #[serde(default, skip_serializing_if = "zero_u64")]
+    pub tool_output_chars: u64,
 }
 
 impl Bill {
@@ -381,6 +386,7 @@ impl Bill {
             outcome: None,
             thought: None,
             turns: Vec::new(),
+            tool_output_chars: 0,
         }
     }
 
@@ -419,6 +425,7 @@ impl Bill {
             outcome: None,
             thought: None,
             turns: Vec::new(),
+            tool_output_chars: 0,
         }
     }
 
@@ -475,6 +482,7 @@ impl From<Cost> for Bill {
             outcome: None,
             thought: None,
             turns: Vec::new(),
+            tool_output_chars: 0,
         }
     }
 }
@@ -488,6 +496,16 @@ pub fn tokens(n: u32) -> String {
         format!("{:.1}k", f64::from(n) / 1000.0)
     } else {
         n.to_string()
+    }
+}
+
+/// The same spelling for a 64-bit count, such as lifetime prompt tokens or
+/// tool-output characters.
+pub fn tokens_u64(n: u64) -> String {
+    if let Ok(n) = u32::try_from(n) {
+        tokens(n)
+    } else {
+        format!("{:.1}b", n as f64 / 1_000_000_000.0)
     }
 }
 

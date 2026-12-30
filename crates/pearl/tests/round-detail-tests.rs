@@ -14,10 +14,12 @@ fn billed_bill() -> pearl_cost::Bill {
     cost.reasoning = 700;
     cost.ttft_ms = Some(300);
     cost.gen_ms = Some(1_000);
-    pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
+    let mut bill = pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
         .at(1_700_000_000_000)
         .house("deepseek")
-        .model("deepseek-chat")
+        .model("deepseek-chat");
+    bill.tool_output_chars = 12_345;
+    bill
 }
 
 /// A run whose one round billed a million prompt tokens at the card's rate.
@@ -59,7 +61,7 @@ gwt! {
             "the round line is not on the report:\n{folded}"
         );
         assert!(
-            !folded.contains("fresh 600"),
+            !folded.contains("thinking 700"),
             "the detail was open before it was asked for:\n{folded}"
         );
 
@@ -98,7 +100,7 @@ gwt! {
         app.handle_key(key(KeyCode::Char('T')));
         let back = report_text(&app, 100);
         assert!(
-            !back.contains("fresh 600"),
+            !back.contains("thinking 700"),
             "pressing T again left the detail on the page:\n{back}"
         );
         assert!(
@@ -222,5 +224,27 @@ gwt! {
             pearl_ui::fit::width_of(&rule) <= 40,
             "the report's rule ran past the window: {rule:?}"
         );
+    }
+}
+
+gwt! {
+    given "a billed run with a cached prefix and tool output"
+    when "the report is read without opening the round details"
+    then "the volume line names absolute up, average context, fresh per round, output and tool chars" {
+        let (queue, id) = billed_run();
+        queue.focus_on(id).unwrap();
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+        let text = report_text(&app, 100);
+        assert!(text.contains("volume"), "no volume line:\n{text}");
+        for needle in [
+            "up 1.0m",
+            "avg ctx 1.0m",
+            "fresh 600.0k/rd",
+            "out 2.0k",
+            "tools 12.3k chars",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?}:\n{text}");
+        }
     }
 }

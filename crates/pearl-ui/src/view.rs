@@ -1048,6 +1048,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                         None => digest = fold(digest, &[0u8]),
                     }
                     digest = fold_u64(digest, bill.added.map_or(u64::MAX, u64::from));
+                    digest = fold_u64(digest, bill.tool_output_chars);
                     digest = fold_u64(digest, bill.note.len() as u64);
                     // What the round thought, asked for and got back is drawn
                     // under the bill, so a log that joins them moves the pane.
@@ -1250,6 +1251,66 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
     lines
 }
 
+/// The row's absolute usage, on its own line: a cache percentage alone can
+/// read as healthy while the row re-reads hundreds of thousands of tokens a
+/// round. `up` is the whole prompt billed, not the cache share; `fresh` is
+/// what each round added without the cache; `tools` is the result text the
+/// model was shown.
+fn volume_lines(n: &pearl_core::Node, width: usize) -> Vec<Line<'static>> {
+    let rounds = n.cost.rounds;
+    if rounds == 0 {
+        return Vec::new();
+    }
+    let tools: u64 = n
+        .bills
+        .iter()
+        .map(|bill| {
+            if bill.tool_output_chars > 0 {
+                bill.tool_output_chars
+            } else {
+                bill.turns
+                    .iter()
+                    .map(|turn| turn.result.chars().count() as u64)
+                    .sum()
+            }
+        })
+        .sum();
+    let avg_ctx = n.cost.up / rounds;
+    let avg_fresh = n.cost.fresh() / rounds;
+    let said = format!(
+        "up {} \u{b7} avg ctx {} \u{b7} fresh {}/rd \u{b7} out {} \u{b7} tools {} chars",
+        pearl_cost::tokens_u64(u64::from(n.cost.up)),
+        pearl_cost::tokens(avg_ctx),
+        pearl_cost::tokens(avg_fresh),
+        pearl_cost::tokens_u64(u64::from(n.cost.down)),
+        pearl_cost::tokens_u64(tools),
+    );
+    let lead = "volume";
+    let hang = "  ";
+    let room = width
+        .saturating_sub(crate::fit::width_of(lead) + crate::fit::width_of(hang))
+        .max(1);
+    let dim = style::dim();
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for (i, piece) in wrap_words(&said, room).into_iter().enumerate() {
+        if i == 0 {
+            rows.push(Line::from(vec![
+                Span::styled(lead, style::key()),
+                Span::styled(format!("{hang}{piece}"), dim),
+            ]));
+        } else {
+            rows.push(Line::styled(
+                format!(
+                    "{}{piece}",
+                    " ".repeat(crate::fit::width_of(lead) + crate::fit::width_of(hang))
+                ),
+                dim,
+            ));
+        }
+    }
+    rows
+}
+
 fn lay_out(
     app: &App,
     node: Option<&pearl_core::Node>,
@@ -1351,6 +1412,10 @@ fn lay_out(
         }
         if let Some(o) = &n.oneshot {
             lines.extend(oneshot_lines(app, o, width));
+        }
+        if n.cost.rounds > 0 {
+            lines.extend(volume_lines(n, width));
+            lines.push(Line::default());
         }
         if app.show_rounds && !n.bills.is_empty() {
             rounds_at = Some(lines.len());

@@ -469,3 +469,32 @@ fn given_endpoint_samples_inside_a_minute_the_window_reports_averages_and_worst_
         })
     );
 }
+
+/// Tool-output characters are volume, not cache: seed them from bills and keep
+/// counting live ones so the dashboard can show what the model actually read.
+#[rstest]
+fn given_seeded_and_live_tool_output_when_the_gauge_is_read_then_the_volume_adds_up() {
+    let gauge = Gauge::new();
+    let now = 2_000_000_000_000i64;
+    let seeded = pearl_cost::Bill {
+        at: Some(now - 1_000),
+        tool_output_chars: 12_000,
+        turns: vec![pearl_cost::Turn {
+            result: String::from("ignored because the bill carries the sum"),
+            ..Default::default()
+        }],
+        ..pearl_cost::Bill::default()
+    };
+    let old = pearl_cost::Bill {
+        at: Some(now - 2_000),
+        turns: vec![pearl_cost::Turn {
+            result: String::from("abcdef"),
+            ..Default::default()
+        }],
+        ..pearl_cost::Bill::default()
+    };
+    gauge.seed_bills(&[seeded, old], now);
+    assert_eq!(gauge.tool_output_chars(), 12_006);
+    gauge.note_tool_output(1_000);
+    assert_eq!(gauge.tool_output_chars(), 13_006);
+}

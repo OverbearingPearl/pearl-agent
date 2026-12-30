@@ -22,6 +22,8 @@ struct Reading {
     /// Cumulative, because a per-request rate jumps with every round.
     prompt_total: u64,
     cache_hit: u64,
+    /// Tool-result characters the model was shown, seeded bills included.
+    tool_output_chars: u64,
     /// The bills this launch has seen.
     bills: Vec<Charge>,
     /// Whether a seeding read is still walking the log beside the surface.
@@ -146,6 +148,7 @@ impl Default for Reading {
             launched: Cost::default(),
             prompt_total: 0,
             cache_hit: 0,
+            tool_output_chars: 0,
             bills: Vec::new(),
             seed_pending: false,
             fill_peak: Sticky::new(Aggregate::Max),
@@ -336,6 +339,15 @@ impl Gauge {
         r.bills.reserve(lower);
         for bill in bills {
             if let Some(at) = bill.at {
+                let tool_chars = if bill.tool_output_chars > 0 {
+                    bill.tool_output_chars
+                } else {
+                    bill.turns
+                        .iter()
+                        .map(|turn| turn.result.chars().count() as u64)
+                        .sum()
+                };
+                r.tool_output_chars = r.tool_output_chars.saturating_add(tool_chars);
                 r.bills.push(Charge {
                     at,
                     house: bill.house,
@@ -495,6 +507,19 @@ impl Gauge {
     /// Prompt tokens the provider served from its cache since launch.
     pub fn cache_hit(&self) -> u64 {
         self.reading().cache_hit
+    }
+
+    /// Record tool-result characters that just entered the model's context.
+    pub fn note_tool_output(&self, chars: u64) {
+        if chars > 0 {
+            let mut r = self.reading();
+            r.tool_output_chars = r.tool_output_chars.saturating_add(chars);
+        }
+    }
+
+    /// Tool-result characters the model was shown, seeded bills included.
+    pub fn tool_output_chars(&self) -> u64 {
+        self.reading().tool_output_chars
     }
 
     /// How full the window is, on its own. Thousands, because a token count to

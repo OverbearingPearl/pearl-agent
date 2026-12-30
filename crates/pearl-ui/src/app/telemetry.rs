@@ -699,6 +699,38 @@ impl App {
                 card.push(kv_strong(label, value, 11));
             }
         }
+        // Absolute volume beside the percentage: a 96% cache hit on a 381k
+        // context is still a large amount of tokens, and the cache alone does
+        // not say how much tool output the model was made to read.
+        if data.total.rounds > 0 {
+            let rounds = data.total.rounds;
+            let avg_ctx = data.total.up / rounds;
+            let avg_fresh = data.total.fresh() / rounds;
+            let tool_chars = self.gauge.tool_output_chars();
+            card.push(kv_strong(
+                "up",
+                format!(
+                    "{}  \u{b7}  out {}",
+                    pearl_cost::tokens_u64(u64::from(data.total.up)),
+                    pearl_cost::tokens_u64(u64::from(data.total.down))
+                ),
+                11,
+            ));
+            card.push(kv_strong(
+                "avg ctx",
+                format!(
+                    "{}/rd  \u{b7}  fresh {}/rd",
+                    pearl_cost::tokens(avg_ctx),
+                    pearl_cost::tokens(avg_fresh)
+                ),
+                11,
+            ));
+            card.push(kv_strong(
+                "tools",
+                format!("{} chars", pearl_cost::tokens_u64(tool_chars)),
+                11,
+            ));
+        }
         // The endpoint's own state beside the averages above: the average
         // the status row shows and the worst sample of the last minute that
         // drives its warning. The threshold is shared with the status row.

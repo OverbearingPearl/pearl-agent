@@ -882,6 +882,7 @@ impl App {
         let model = self.model_label();
         let budget = self.settings.context_budget();
         let context = format!("ctx {}", self.gauge.fill(budget.window));
+        let up = format!("up {}", pearl_cost::tokens_u64(self.gauge.prompt_total()));
         let mut items = vec![
             format!("{model}(m|M)"),
             match self.settings.stated_dialect() {
@@ -889,6 +890,7 @@ impl App {
                 None => format!("{effort}(e)"),
             },
             context,
+            up,
             format!("lanes {}(N)", self.settings.lanes()),
             format!("{}(\\)", self.settings.keys().as_str()),
         ];

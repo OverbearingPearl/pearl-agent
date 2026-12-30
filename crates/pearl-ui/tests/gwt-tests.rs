@@ -1562,7 +1562,7 @@ gwt! {
             .with_settings(pearl_settings::Settings::new("deepseek-chat"));
         let folded = report_rows(&app, 100);
         assert!(
-            !folded.iter().any(|row| row.contains("fresh 600")),
+            !folded.iter().any(|row| row.contains("thinking 700")),
             "the detail was open before it was asked for: {folded:#?}"
         );
         app.show_rounds = true;
@@ -1599,7 +1599,7 @@ gwt! {
         app.show_rounds = false;
         let back = report_rows(&app, 100);
         assert!(
-            !back.iter().any(|row| row.contains("fresh 600")),
+            !back.iter().any(|row| row.contains("thinking 700")),
             "folding the detail back left it on the page: {back:#?}"
         );
     }

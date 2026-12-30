@@ -1448,14 +1448,18 @@ report: motion is asked first, and it is the layer that names its own chords.
 ### The status bar is the control panel
 
 Every reading that has a key names it beside itself, e.g.
-`deepseek/deepseek-chat(m|M)⋮ auto(e)⋮ ctx 48k/128k⋮ lanes 2(N)⋮
-plain(\\)⋮ cache 93%⋮ ttft 0.8s⋮ dec 240/s⋮ mem 14M`. The model,
+`deepseek/deepseek-chat(m|M)⋮ auto(e)⋮ ctx 48k/128k⋮ up 48.0k⋮ lanes
+2(N)⋮ plain(\\)⋮ cache 93%⋮ ttft 0.8s⋮ dec 240/s⋮ mem 14M`. The model,
 effort and lane keys are live; `N` steps lanes and `: lanes <n>` names one. The
 context item is the fixed model window and current fill, taking the alert style
 at the compression line; no key or setting changes it. The cache, TTFT and
 decode items are the one-minute aggregates above, each taking the alert style
-when the minute's worst sample crossed its band. The money closes the row in the task's
-own shape. The alert style is the warning: no reading carries a warning glyph.
+when the minute's worst sample crossed its band. The launch's absolute prompt
+total (`up`) sits beside the cache share, and a row's report and the telemetry
+dashboard name absolute up, average context, fresh per round, output and
+tool-output characters too, so a high cache percentage cannot hide a large
+context. The money closes the row in the task's own shape. The alert style is
+the warning: no reading carries a warning glyph.
 Both rows use `⋮` between fields; a key hint keeps its parentheses but no
 reading does. `S` saves the live knobs in `~/.pearl/config` (or
 `PEARL_CONFIG`) in the same grammar `:` accepts.

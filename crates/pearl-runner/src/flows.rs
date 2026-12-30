@@ -713,6 +713,7 @@ impl<P: Provider + Sync> Runner<P> {
                     .run_normal_tool(id, call, args.clone(), Some(&root))
                     .await?;
                 let said = result.content.clone();
+                self.gauge.note_tool_output(said.chars().count() as u64);
                 if result.log_images.is_empty() {
                     self.store.append_answered(call.id.clone(), said.clone())?;
                 } else {
@@ -1092,6 +1093,9 @@ impl<P: Provider + Sync> Runner<P> {
                         &output.output,
                         &output.exception_info,
                     );
+                    let observation_chars = observation.chars().count() as u64;
+                    self.gauge.note_tool_output(observation_chars);
+                    self.queue.note_tool_output(id, observation_chars);
                     self.store
                         .append_answered(action.tool_call_id.clone(), observation.clone())?;
                     messages.push(ChatMessage::tool_result(

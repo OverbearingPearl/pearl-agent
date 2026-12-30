@@ -603,3 +603,33 @@ mod boundary {
         }
     }
 }
+
+#[rstest]
+fn the_telemetry_activity_card_names_absolute_usage() {
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.charge_at(
+        pearl_cost::Cost {
+            up: 1_000_000,
+            cached: 968_000,
+            down: 2_000,
+            rounds: 1,
+            ms: 100,
+            ..Default::default()
+        },
+        1_700_000_000_000,
+    );
+    gauge.note_tool_output(12_345);
+    let mut app = App::new(Queue::new()).with_gauge(gauge);
+    app.telemetry = true;
+    let drawn = screen(&app, 140, 40);
+    for needle in [
+        "1.0m  \u{b7}  out 2.0k",
+        "1.0m/rd  \u{b7}  fresh 32.0k/rd",
+        "12.3k chars",
+    ] {
+        assert!(
+            drawn.contains(needle),
+            "telemetry lost {needle:?}:\n{drawn}"
+        );
+    }
+}

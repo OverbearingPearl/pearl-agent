@@ -4364,6 +4364,10 @@ fn the_header_shows_the_model_window_and_the_sticky_readings_without_ttl_or_flow
         "the fixed context window is missing: {head:?}"
     );
     assert!(
+        head.contains("up 40.0k"),
+        "the absolute prompt total is missing: {head:?}"
+    );
+    assert!(
         head.contains("cache 95%"),
         "the cache average is missing: {head:?}"
     );

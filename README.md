@@ -174,7 +174,10 @@ context rewrite:
   minute's worst sample for its alert -- cache below 90%, TTFT at or above
   3 seconds, decode at or below 200 tokens/s -- so a cold or slow round is not
   averaged out of the warning. A minute with no sample keeps the last reading
-  instead of dropping to zero.
+  instead of dropping to zero. The cache share sits beside the launch's absolute
+  prompt total (`up`), and a row's report and the telemetry dashboard name
+  absolute up, average context, fresh per round, output and tool-output
+  characters, so a high cache rate cannot hide a large context.
 - **Concurrency is a live knob, not a machine guess.** Two work lines run by
   default and up to eight can be allowed with `N` or `: lanes <n>`, while the
   launch keeps a capped worker fleet ready. Lines share the endpoint's prefix
