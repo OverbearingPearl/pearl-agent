@@ -248,3 +248,70 @@ gwt! {
         }
     }
 }
+
+gwt! {
+    given "a running task whose bash command takes four lines"
+    when "it is swapped for a one-line command and the human presses T"
+    then "the folded act keeps one row across both calls and T lays the command out" {
+        let queue = Queue::new();
+        let (id, _) = queue.append("build the tree");
+        queue.start(id).unwrap();
+        let long = "bash cat <<EOF\nline two\nline three\nline four\nEOF";
+        queue.note(id, long).unwrap();
+        queue.focus_on(id).unwrap();
+        let mut app = App::new(queue.clone())
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+
+        let multi = pearl_ui::report_lines(&app, 100).len();
+        let folded = report_text(&app, 100);
+        assert!(
+            folded.contains("cat <<EOF (+4 lines)"),
+            "the folded act did not name the rows behind the door:\n{folded}"
+        );
+        assert!(
+            !folded.contains("line three"),
+            "the folded act laid out the whole command:\n{folded}"
+        );
+        let frame = pearl_ui::snapshot(&app, 100, 30).frame;
+        assert!(
+            frame.contains("+command, 5 lines"),
+            "the rule did not name the folded command door:\n{frame}"
+        );
+
+        queue.note(id, "bash cargo build").unwrap();
+        let single = pearl_ui::report_lines(&app, 100).len();
+        assert_eq!(
+            multi, single,
+            "a multi-line command and a one-line one laid out different row counts"
+        );
+
+        queue.note(id, long).unwrap();
+        app.handle_key(key(KeyCode::Char('T')));
+        let frame = pearl_ui::snapshot(&app, 100, 30).frame;
+        assert!(
+            frame.contains("command open"),
+            "the rule did not name the open command door:\n{frame}"
+        );
+        let open = report_text(&app, 100);
+        assert!(
+            open.contains("line three") && open.contains("EOF"),
+            "T did not lay the whole command out:\n{open}"
+        );
+        assert!(
+            pearl_ui::report_lines(&app, 100).len() > multi,
+            "the open command did not take more rows than the folded one"
+        );
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let back = report_text(&app, 100);
+        assert!(
+            !back.contains("line three"),
+            "pressing T again left the command open:\n{back}"
+        );
+        let frame = pearl_ui::snapshot(&app, 100, 30).frame;
+        assert!(
+            frame.contains("+command, 5 lines"),
+            "the rule did not close the command door again:\n{frame}"
+        );
+    }
+}

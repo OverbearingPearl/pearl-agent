@@ -223,4 +223,5 @@
 | 0224 | [Alert the cache share on the minute's average, not its worst sample](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md) | Accepted. Amends |
 | 0225 | [Alert the decode rate on a time-weighted minute rate, not its worst sample](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md) | Accepted. Amends |
 | 0226 | [Bound shell output and guide paths in the normal prompt](0226-bound-shell-output-and-guide-paths-in-the-normal-prompt.md) | Accepted. Amends [221](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md) |
+| 0227 | [Keep the act on hand to one row and unfold it with T](0227-keep-the-act-on-hand-to-one-row-and-unfold-it-with-t.md) | Accepted |
 

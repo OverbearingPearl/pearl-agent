@@ -869,14 +869,18 @@ pub struct Laid {
 }
 
 /// What `T` has a door on in this task's report: the thinking's lines, when
-/// the node has any, and how many rounds were billed. A task that thought for
-/// nobody and spent nothing has neither, and its title names no door.
+/// the node has any, how many rounds were billed, and how many rows the act on
+/// hand would take when it is more than one. A task that thought for nobody,
+/// spent nothing and runs a one-row act has none, and its title names no door.
 #[derive(Debug, Clone, Copy, Default)]
 struct Doors {
     /// How many lines the focused task's thinking has, when it has any.
     thought_lines: Option<usize>,
     /// How many rounds carry a bill, the rows the round detail stands under.
     rounds: usize,
+    /// How many rows the running act's command takes, when it takes more than
+    /// one: folded it is shown as one row and the rest waits behind `T`.
+    command_lines: Option<usize>,
 }
 
 /// Fold one reading into a digest. FNV-1a: no allocation, and a collision
@@ -982,6 +986,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             digest = fold(digest, &width.to_le_bytes());
             digest = fold(digest, &[u8::from(app.show_thinking)]);
             digest = fold(digest, &[u8::from(app.show_rounds)]);
+            digest = fold(digest, &[u8::from(app.show_command)]);
             digest = fold(
                 digest,
                 crate::view::key_name(app.settings.keys()).as_bytes(),
@@ -1319,17 +1324,34 @@ fn lay_out(
     width: usize,
     ctx: &crate::app::PriceContext,
 ) -> (Vec<Line<'static>>, Option<usize>, Doors) {
+    let said = node.and_then(|n| n.result.clone());
+    let error = node.and_then(|n| n.error.clone());
+    // The act on hand is a reading, not a document: folded it is one row
+    // whatever the command is, so a multi-line command alternating with a
+    // one-line one no longer grows and shrinks the report under a window that
+    // rests at its end. `T` lays the whole command out.
+    let act = node
+        .and_then(|n| n.activity.as_deref())
+        .filter(|_| said.is_none() && error.is_none());
+    let act_rows = act.map(|act| act.lines().count()).filter(|rows| *rows > 1);
     let doors = Doors {
         thought_lines: node
             .and_then(|n| n.reasoning.as_deref())
             .map(|text| text.lines().count()),
         rounds: node.map_or(0, |n| n.bills.len()),
+        command_lines: act_rows,
     };
     let thought = node.and_then(|n| n.reasoning.clone());
-    let said = node.and_then(|n| n.result.clone());
+    let act = act.map(|act| {
+        if app.show_command {
+            act.to_string()
+        } else {
+            folded_act(act, width)
+        }
+    });
     let answer = said
-        .or_else(|| node.and_then(|n| n.error.clone()))
-        .or_else(|| node.and_then(|n| n.activity.clone()))
+        .or(error)
+        .or(act)
         .unwrap_or_else(|| String::from("no report yet"));
     let dim = style::dim();
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -1580,10 +1602,16 @@ fn lay_out(
 
 /// The report's title: the pane's name, then what `T` has open or folded
 /// away on this task. The thinking speaks of its lines only when the node has
-/// any; the round detail speaks only when a round was billed, so a task that
-/// spent nothing never advertises a door that opens on nothing. Both parts
-/// join in one pair of parentheses: `report (thinking open, +rounds)`.
-fn report_title(doors: Doors, show_thinking: bool, show_rounds: bool) -> String {
+/// any; the round detail speaks only when a round was billed, and the act
+/// speaks only when its command takes more than one row, so a task that has
+/// nothing behind a door never advertises one. All parts join in one pair of
+/// parentheses: `report (thinking open, +rounds)`.
+fn report_title(
+    doors: Doors,
+    show_thinking: bool,
+    show_rounds: bool,
+    show_command: bool,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(lines) = doors.thought_lines {
         parts.push(if show_thinking {
@@ -1599,11 +1627,33 @@ fn report_title(doors: Doors, show_thinking: bool, show_rounds: bool) -> String 
             String::from("+rounds")
         });
     }
+    if let Some(lines) = doors.command_lines {
+        parts.push(if show_command {
+            String::from("command open")
+        } else {
+            format!("+command, {lines} lines")
+        });
+    }
     if parts.is_empty() {
         format!("{RULE_STUB}report ")
     } else {
         format!("{RULE_STUB}report ({}) ", parts.join(", "))
     }
+}
+
+/// The act on hand as one row: its first line, cut where the glass ends, and
+/// a note of how many rows the whole command takes when it takes more than
+/// one. The report window rests at its end while a row runs, so an act that
+/// changed height between tool calls pushed the whole page up and down.
+fn folded_act(act: &str, width: usize) -> String {
+    let rows = act.lines().count();
+    let first = act.lines().next().unwrap_or_default().trim();
+    let more = format!(" (+{} lines)", rows - 1);
+    let more_width = crate::fit::width_of(&more);
+    if rows <= 1 || width <= more_width {
+        return crate::fit::head(first, width);
+    }
+    format!("{}{more}", crate::fit::head(first, width - more_width))
 }
 
 /// The one line the row's thinking is named by: the first line of the last
@@ -1695,7 +1745,7 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     let start = report_offset(app, page, lines.len());
     let end = (start + page).min(lines.len());
     let back = lines.len().saturating_sub(end);
-    let mut title = report_title(doors, app.show_thinking, app.show_rounds);
+    let mut title = report_title(doors, app.show_thinking, app.show_rounds, app.show_command);
     if back > 0 {
         title = format!("{title}(+{back} newer) ");
     }

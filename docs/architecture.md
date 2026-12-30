@@ -263,11 +263,14 @@ before it. The same key also opens each round's bill underneath its line: the
 fresh and cached split, thinking, images, time to first token, decode rate,
 duration, house and model, the estimate when there is one, and why a round was
 refused. It is one dim line indented under `round N`, wrapped to the width, and
-folded away again on the next press. The report's rule names the doors `T`
-holds for the row under the cursor: the thinking's lines when the row wrote
-any, and the billed rounds whenever it has a bill — `+rounds` while they are
-folded away, `rounds open` while they are on the page, so a row that wrote no
-thinking still says what the key would open. When a row has both doors they
+folded away again on the next press. `T` also holds a door on the act on hand:
+folded it is one row whatever the command is (`(+N lines)` when the command has
+more rows), and open the whole command is laid out as the answer body. The
+report's rule names the doors `T` holds for the row under the cursor: the
+thinking's lines when the row wrote any, the billed rounds whenever it has a
+bill, and the act's rows when its command takes more than one — `+rounds`
+while they are folded away, `rounds open` while they are on the page, so a row
+that wrote no thinking still says what the key would open. When a row has several doors they
 share one pair of parentheses, `report (thinking open, +rounds)`.
 
 ### The log is replayed as the conversation it recorded

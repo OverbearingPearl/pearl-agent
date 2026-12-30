@@ -649,8 +649,8 @@ const VERBS: &[Verb] = &[
         keys: "T",
         row: Some("T reason"),
         tail: false,
-        en: "show or hide the model's reasoning under each answer and the detail under each round's line",
-        zh: "显示或隐藏每个回答下面的模型思考，以及每轮账单行下面的执行细节",
+        en: "show or hide the model's reasoning under each answer, the detail under each round's line, and the running command whole instead of one row",
+        zh: "显示或隐藏每个回答下面的模型思考、每轮账单行下面的执行细节，以及运行中命令的完整内容（折叠时只占一行）",
     },
     Verb {
         group: "set",
@@ -1378,6 +1378,12 @@ pub struct App {
     /// and this together: one key for the same question -- what did the run do
     /// on its way to the answer.
     pub show_rounds: bool,
+    /// Whether the running row's act is unfolded whole in the report. Folded
+    /// by default the act is one row, however many rows the command it names
+    /// would take: a multi-line bash command alternating with a one-line one
+    /// used to grow and shrink the document on every tool call, and the window
+    /// rests at its end, so the whole report jumped. `T` unfolds it.
+    pub show_command: bool,
     /// What the window holds, shared with the runner.
     pub gauge: Gauge,
     /// A slot the caller fills from a background fetch. The surface only
@@ -1606,6 +1612,7 @@ impl App {
             report_of,
             show_thinking: false,
             show_rounds: false,
+            show_command: false,
             report: std::cell::RefCell::new(None),
             report_slots: std::cell::RefCell::new(Vec::new()),
             list: std::cell::RefCell::new(None),
@@ -2387,26 +2394,38 @@ impl App {
         self.report_back = 0;
     }
 
-    /// Open or fold the thinking of the focused task and the detail under
-    /// each of its rounds, as one key: both answer what the task did on its
-    /// way to the answer. A task that neither thought nor ran a round says
-    /// so, rather than leaving the key looking broken.
+    /// Open or fold the thinking of the focused task, the detail under each
+    /// of its rounds, and the act on hand, as one key: all three answer what
+    /// the task did on its way to the answer. The act on hand is the one this
+    /// key also keeps from jittering: folded it is one row however many rows
+    /// the command names, and unfolded the command is laid out whole. A task
+    /// that has none of the three says so, rather than leaving the key looking
+    /// broken.
     pub fn toggle_thinking(&mut self) {
         let Some(id) = self.focused() else {
             self.notice = Some(String::from("thinking: nothing is focused"));
             return;
         };
-        let (has_thought, has_rounds) = self.queue.with_task(id, |node| {
-            node.map_or((false, false), |n| {
-                (n.reasoning.is_some(), !n.bills.is_empty())
+        let (has_thought, has_rounds, has_act) = self.queue.with_task(id, |node| {
+            node.map_or((false, false, false), |n| {
+                (
+                    n.reasoning.is_some(),
+                    !n.bills.is_empty(),
+                    n.result.is_none()
+                        && n.error.is_none()
+                        && n.activity
+                            .as_deref()
+                            .is_some_and(|act| act.lines().count() > 1),
+                )
             })
         });
-        if !has_thought && !has_rounds {
+        if !has_thought && !has_rounds && !has_act {
             self.notice = Some(String::from("no thinking recorded for this task"));
             return;
         }
         self.show_thinking = !self.show_thinking;
         self.show_rounds = !self.show_rounds;
+        self.show_command = !self.show_command;
         // The doors open and close in place: the reader's place in the
         // report is where they left the screen, not back at the answer.
         // The held offset already follows the rows it is anchored to as
