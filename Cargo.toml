@@ -21,23 +21,23 @@ pearl-log = { path = "crates/pearl-log", version = "0.20.1" }
 pearl-image = { path = "crates/pearl-image", version = "0.20.1" }
 pearl-instructions = { path = "crates/pearl-instructions", version = "0.20.1" }
 pearl-skills = { path = "crates/pearl-skills", version = "0.20.1" }
-pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "5e4d6430438feb8bedfd2b3bcfdf2b83abb5a393", version = "0.8.0" }
-pearl-protocols = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "5e4d6430438feb8bedfd2b3bcfdf2b83abb5a393", version = "0.8.0" }
-pearl-price = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "654e35bedf4b1c53555ed120f6f4606b6c6f4213", version = "0.6.5" }
-pearl-balance = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "654e35bedf4b1c53555ed120f6f4606b6c6f4213", version = "0.6.5" }
-pearl-clipboard = { git = "https://github.com/OverbearingPearl/pearl-clipboard.git", rev = "a678850516cb468eccc97ea23eede72f99fb84e7", version = "0.7.4" }
+pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "147fba112806bd92896de22a44170fbbbb9c816d", version = "0.8.0" }
+pearl-protocols = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "147fba112806bd92896de22a44170fbbbb9c816d", version = "0.8.0" }
+pearl-price = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "865746aa91d3cec3bc9341d454cf7854b0ecc020", version = "0.6.5" }
+pearl-balance = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "865746aa91d3cec3bc9341d454cf7854b0ecc020", version = "0.6.5" }
+pearl-clipboard = { git = "https://github.com/OverbearingPearl/pearl-clipboard.git", rev = "bd9ae2a9403fd90b9ad44302539e710972d31b9c", version = "0.7.5" }
 pearl-git = { path = "crates/pearl-git", version = "0.20.1" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.20.1" }
 pearl-sandbox = { path = "crates/pearl-sandbox", version = "0.20.1" }
 pearl-runner = { path = "crates/pearl-runner", version = "0.20.1" }
 pearl-host = { path = "crates/pearl-host", version = "0.20.1" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", rev = "2caefa8c95c5af1677187416fb6285190023f8ed", version = "0.1.9" }
-pearl-terminal = { git = "https://github.com/OverbearingPearl/pearl-terminal.git", rev = "55ff348a99b7e630ea2b4708529334ae2af7611a", version = "0.1.6" }
+pearl-terminal = { git = "https://github.com/OverbearingPearl/pearl-terminal.git", rev = "42a7c6e23a0fbf416140d8556044ef061f5b7be0", version = "0.1.6" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "f6d14cea292c16c17a45195846fb090d4d5ef6f7", version = "0.2.12" }
 pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "507a8229d2e9a3eca0611f994936b7e16da36415", version = "0.2.8" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", rev = "2906a307dc5208abd041496194495c22891f15d5", version = "0.1.4" }
-pearl-tui = { git = "https://github.com/OverbearingPearl/pearl-tui.git", rev = "0b3bd40ee6da4f5e78d116f6aaf2c113c103be57", version = "0.14.7" }
-pearl-input = { git = "https://github.com/OverbearingPearl/pearl-tui.git", rev = "0b3bd40ee6da4f5e78d116f6aaf2c113c103be57", version = "0.14.7" }
+pearl-tui = { git = "https://github.com/OverbearingPearl/pearl-tui.git", rev = "44ce8eb2ba2cfb2d2f68be65eee2528a796f6b9d", version = "0.14.7" }
+pearl-input = { git = "https://github.com/OverbearingPearl/pearl-tui.git", rev = "44ce8eb2ba2cfb2d2f68be65eee2528a796f6b9d", version = "0.14.7" }
 pearl-ui = { path = "crates/pearl-ui", version = "0.20.1" }
 anyhow = "1"
 thiserror = "2"
