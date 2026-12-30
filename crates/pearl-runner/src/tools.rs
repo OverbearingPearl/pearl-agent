@@ -124,8 +124,52 @@ fn read_output_file(path: &Path, size: u64) -> Vec<u8> {
 }
 
 /// Decode shell output as UTF-8 with replacement, as both harness profiles do.
+///
+/// Windows `cmd` writes its own words in the OEM code page, so a Chinese or
+/// Japanese console produces bytes UTF-8 cannot read; only that platform asks
+/// its code page first and falls back to the lossy UTF-8 the Unix branch uses.
 fn decode_output(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return normalize_capture(text);
+        }
+        if let Some(text) = decode_oem(bytes) {
+            return normalize_capture(&text);
+        }
+    }
+    normalize_capture(&String::from_utf8_lossy(bytes))
+}
+
+/// Turn OEM code-page bytes into text with the machine's own table.
+#[cfg(target_os = "windows")]
+fn decode_oem(bytes: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
+    let len = bytes.len().min(i32::MAX as usize) as i32;
+    if len == 0 {
+        return None;
+    }
+    let needed =
+        unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
+    if needed <= 0 {
+        return None;
+    }
+    let mut wide = vec![0u16; needed as usize];
+    let wrote =
+        unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed) };
+    (wrote > 0).then(|| String::from_utf16_lossy(&wide[..wrote as usize]))
+}
+
+/// Windows shells end a line with CRLF; the model reads LF everywhere.
+fn normalize_capture(text: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        text.replace("\r\n", "\n")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        text.to_string()
+    }
 }
 
 /// Python's `int(float(raw_timeout))`, currently as FreeHand's `tool_bash`
@@ -149,8 +193,8 @@ fn parse_timeout(raw: &Value) -> Result<i64, ()> {
     }
 }
 
-/// Find a shell: bash, else sh, on POSIX; Git Bash on Windows (currently
-/// following FreeHand's `osutil.find_bash`).
+/// Find a shell: bash, else sh, on POSIX. Windows runs the platform's own
+/// `cmd` (ADR 19), so it asks for no shell at all.
 #[cfg(not(target_os = "windows"))]
 fn find_bash() -> Option<String> {
     let path = std::env::var_os("PATH")?;
@@ -165,119 +209,37 @@ fn find_bash() -> Option<String> {
     None
 }
 
-/// Currently follows FreeHand's Windows lookup: `PEARL_BASH`, else the Git
-/// for Windows that `git` belongs to, else the usual install paths, else a
-/// bash on PATH that is not the WSL launcher.
+/// The shell a Windows command line is handed to: `cmd`, the one the platform
+/// ships (ADR 19). No shell has to be installed, and no MSYS program is asked
+/// to start inside the AppContainer, where it cannot.
 #[cfg(target_os = "windows")]
-fn find_bash() -> Option<String> {
-    fn is_wsl_launcher(path: &str) -> bool {
-        let lower = path.to_ascii_lowercase();
-        lower.contains("\\system32\\")
-            || lower.contains("\\sysnative\\")
-            || lower.contains("\\windowsapps\\")
-    }
-    fn usable(path: &Path) -> bool {
-        path.is_file() && !is_wsl_launcher(&path.to_string_lossy())
-    }
-    // Windows MSYS2 cannot parse an extended `\\?\` program path: Git Bash
-    // prints "Skipping command-line ... not found" and stalls before exiting.
-    // `canonicalize` (through `paths::real`) adds that prefix, so strip it
-    // before the path is handed to CreateProcess.
-    fn plain_program(path: &str) -> String {
-        pearl_core::paths::display(path).into_owned()
-    }
-    if let Ok(named) = std::env::var("PEARL_BASH") {
-        return usable(Path::new(&named)).then(|| plain_program(&named));
-    }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(hit) = which("git") {
-        let located = pearl_core::paths::real(Path::new(&hit));
-        let located = pearl_core::paths::display(&located.to_string_lossy()).into_owned();
-        let location = PathBuf::from(located);
-        if let Some(parent) = location.parent() {
-            if let Some(root) = parent.parent() {
-                candidates.push(root.join("bin").join("bash.exe"));
-            }
-            if let Some(root) = parent.parent().and_then(Path::parent) {
-                candidates.push(root.join("bin").join("bash.exe"));
-            }
-        }
-    }
-    for variable in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
-        if let Ok(root) = std::env::var(variable) {
-            candidates.push(Path::new(&root).join("Git").join("bin").join("bash.exe"));
-        }
-    }
-    if let Ok(root) = std::env::var("LOCALAPPDATA") {
-        candidates.push(
-            Path::new(&root)
-                .join("Programs")
-                .join("Git")
-                .join("bin")
-                .join("bash.exe"),
-        );
-    }
-    for candidate in candidates {
-        if usable(&candidate) {
-            return Some(plain_program(&candidate.to_string_lossy()));
-        }
-    }
-    which("bash")
-        .filter(|found| !is_wsl_launcher(found))
-        .map(|found| plain_program(&found))
+fn windows_shell() -> &'static str {
+    "cmd"
 }
 
+/// A batch file holding one command, plus the redirection that makes its words
+/// land in the capture file.
+///
+/// `cmd.exe` parses the raw command line itself and does not undo the C
+/// runtime's quoting, so a command containing a quote, `&` or `^` would arrive
+/// mangled if it were passed in argv. The command goes to a script beside the
+/// capture and the command line carries only the script name and the redirect
+/// (ADR 19). The script switches the interpreter to UTF-8 first, or a Chinese
+/// Windows reads the bytes as CP936, and it carries CRLF because `cmd` reads a
+/// batch file line by line.
 #[cfg(target_os = "windows")]
-fn which(name: &str) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    let suffixes = [".exe", ".cmd", ".bat", ""];
-    for dir in std::env::split_paths(&path) {
-        for suffix in suffixes {
-            let candidate = dir.join(format!("{name}{suffix}"));
-            if candidate.is_file() {
-                return Some(pearl_core::paths::display(&candidate.to_string_lossy()).into_owned());
-            }
-        }
-    }
-    None
+fn write_windows_script(script: &Path, command: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let body = command.replace("\r\n", "\n").replace('\n', "\r\n");
+    let mut file = std::fs::File::create(script)?;
+    file.write_all(format!("@echo off\r\nchcp 65001 >NUL 2>NUL\r\n{body}\r\n").as_bytes())
 }
 
-/// The shell argv: POSIX `bash -lc command`; Windows carries the
-/// command in the environment (or a file when too long) and evals it.
+/// The shell argv: POSIX `bash -lc command`.
+#[cfg(not(target_os = "windows"))]
 fn bash_argv(shell: &str, command: &str, env: &mut Vec<(String, String)>) -> Vec<String> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = env;
-        vec![shell.to_string(), String::from("-lc"), command.to_string()]
-    }
-    #[cfg(target_os = "windows")]
-    {
-        const EVAL: &str = "__fh=$__PEARL_COMMAND; unset __PEARL_COMMAND; eval \"$__fh\"";
-        const EVAL_FILE: &str = "__fh=$(<\"$__PEARL_COMMAND_FILE\"); rm -f \"$__PEARL_COMMAND_FILE\"; unset __PEARL_COMMAND_FILE; eval \"$__fh\"";
-        if command.encode_utf16().count() <= 30_000 {
-            env.push((String::from("__PEARL_COMMAND"), command.to_string()));
-            vec![shell.to_string(), String::from("-lc"), String::from(EVAL)]
-        } else {
-            let path = std::env::temp_dir().join(format!(
-                "pearl-command-{}-{}.sh",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0)
-            ));
-            let _ = std::fs::write(&path, command);
-            env.push((
-                String::from("__PEARL_COMMAND_FILE"),
-                path.to_string_lossy().replace('\\', "/"),
-            ));
-            vec![
-                shell.to_string(),
-                String::from("-lc"),
-                String::from(EVAL_FILE),
-            ]
-        }
-    }
+    let _ = env;
+    vec![shell.to_string(), String::from("-lc"), command.to_string()]
 }
 
 /// What the oneshot local environment returns for one bash call (currently
@@ -945,9 +907,11 @@ impl ToolRegistry {
     }
 
     /// The normal-row bash (currently following FreeHand's `tool_bash`):
-    /// run `bash -lc` in the workspace, write combined stdout+stderr to
-    /// `<session>/log/outputs/tNNN_cK.txt`, and return the head/tail of that
-    /// file plus the exit/timeout line.
+    /// run the platform's shell in the workspace -- `bash -lc` on POSIX, and
+    /// `cmd /C <script>` with the command in a batch file on Windows, so the
+    /// command is never handed to cmd's own argv parser (ADR 19) -- write
+    /// combined stdout+stderr to `<session>/log/outputs/tNNN_cK.txt`, and
+    /// return the head/tail of that file plus the exit/timeout line.
     async fn bash(&mut self, args: Value) -> ToolOutput {
         let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
         let raw_timeout = match args.get("timeout_s") {
@@ -999,26 +963,29 @@ impl ToolRegistry {
             session.to_string_lossy().into_owned(),
         )];
         #[cfg(target_os = "windows")]
-        if std::env::var_os("CHERE_INVOKING").is_none() {
-            env.push((String::from("CHERE_INVOKING"), String::from("1")));
-        }
-        let shell = match find_bash() {
-            Some(shell) => shell,
-            None => {
-                #[cfg(target_os = "windows")]
-                {
-                    const NO_BASH: &str = "no bash was found. Install Git for Windows (https://gitforwindows.org), which brings Git Bash, or set PEARL_BASH to the full path of bash.exe";
-                    return ToolOutput::err(format!("bash: {NO_BASH}; the command was not run"));
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    String::from("bash")
-                }
+        let (program, args): (String, Vec<String>) = {
+            let script = outfile.with_extension("cmd");
+            if let Err(e) = write_windows_script(&script, cmd) {
+                return ToolOutput::err(format!("bash: cannot write the op script: {e}"));
             }
+            // The script and the capture are ours, not the human's tree, and a
+            // confined child can reach only what was granted: under a policy
+            // that grants no write the redirect is refused and the command
+            // comes back as a bare exit code with no words at all.
+            let _ = sandbox::permit_report(&root.to_string_lossy(), &[&script, &outfile]);
+            (
+                windows_shell().to_string(),
+                vec![String::from("/C"), pearl_core::paths::display_path(&script)],
+            )
         };
-        let argv = bash_argv(&shell, cmd, &mut env);
-        let program = argv.first().map(String::as_str).unwrap_or(&shell);
-        let args = argv.get(1..).unwrap_or(&[]);
+        #[cfg(not(target_os = "windows"))]
+        let (program, args): (String, Vec<String>) = {
+            let shell = find_bash().unwrap_or_else(|| String::from("bash"));
+            let argv = bash_argv(&shell, cmd, &mut env);
+            let program = argv.first().cloned().unwrap_or(shell);
+            let args = argv.get(1..).map(<[String]>::to_vec).unwrap_or_default();
+            (program, args)
+        };
         let env_refs: Vec<(&str, &str)> = env
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -1031,8 +998,8 @@ impl ToolRegistry {
         let started = Instant::now();
         let root_text = root.to_string_lossy().into_owned();
         let spawned = sandbox::spawn_with_options(
-            program,
-            args,
+            &program,
+            &args,
             policy,
             self.net,
             &root_text,
@@ -1096,7 +1063,13 @@ impl ToolRegistry {
         let is_error = killed || rc != 0;
         let mut notice = None;
         if is_error {
-            if let Some(program) = sandbox::denied_program(&text) {
+            // Windows kills a program the loader refuses with an NTSTATUS and
+            // no words at all, so the exit code is the only evidence. Unix
+            // reports a signal instead and never takes this branch.
+            if let Some(said) = sandbox::startup_refusal(rc) {
+                content = format!("{}\n{said}", content.trim());
+                notice = Some(said.to_string());
+            } else if let Some(program) = sandbox::denied_program(&text) {
                 notice = Some(self.startup_notice(&program));
             } else if let Some(said) = sandbox::refusal(policy, &text) {
                 let notice_text = self.refusal_notice(said);
@@ -1104,6 +1077,8 @@ impl ToolRegistry {
                 notice = Some(notice_text);
             }
         }
+        #[cfg(target_os = "windows")]
+        let _ = std::fs::remove_file(outfile.with_extension("cmd"));
         ToolOutput {
             content,
             is_error,
@@ -1158,16 +1133,37 @@ impl ToolRegistry {
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
         #[cfg(target_os = "windows")]
-        let (program, argv) = ("cmd", vec![String::from("/C"), command.clone()]);
+        let (program, argv): (String, Vec<String>) = {
+            // cmd parses its own command line and does not undo the C runtime's
+            // quoting, so the command goes to a batch file (ADR 19).
+            let script = outfile.with_extension("cmd");
+            if let Err(e) = write_windows_script(&script, &command) {
+                return OneshotBash {
+                    output: String::new(),
+                    returncode: -1,
+                    exception_info: format!(
+                        "An error occurred while executing the command: cannot write the op script: {e}"
+                    ),
+                };
+            }
+            let _ = sandbox::permit_report(&root.to_string_lossy(), &[&script, &outfile]);
+            (
+                windows_shell().to_string(),
+                vec![String::from("/C"), pearl_core::paths::display_path(&script)],
+            )
+        };
         #[cfg(not(target_os = "windows"))]
-        let (program, argv) = ("/bin/sh", vec![String::from("-c"), command.clone()]);
+        let (program, argv): (String, Vec<String>) = (
+            String::from("/bin/sh"),
+            vec![String::from("-c"), command.clone()],
+        );
         let policy = self.policy;
         self.ran_shell = true;
         self.committed = None;
         self.ensure_base_dirty();
         let root_text = root.to_string_lossy().into_owned();
         let spawned = sandbox::spawn_with_options(
-            program,
+            &program,
             &argv,
             policy,
             self.net,
@@ -1218,6 +1214,15 @@ impl ToolRegistry {
         let size = std::fs::metadata(&outfile).map(|m| m.len()).unwrap_or(0);
         let output = decode_output(&read_output_file(&outfile, size));
         let _ = std::fs::remove_file(&outfile);
+        #[cfg(target_os = "windows")]
+        let _ = std::fs::remove_file(outfile.with_extension("cmd"));
+        // A program the Windows loader refused leaves an NTSTATUS and no
+        // words at all: the sentence is the only thing that tells the model
+        // what to do instead of trying the same command again.
+        let exception_info = match sandbox::startup_refusal(returncode) {
+            Some(said) if exception_info.is_empty() => String::from(said),
+            _ => exception_info,
+        };
         self.scope.invalidate();
         self.touch_dirty();
         if returncode != 0 {

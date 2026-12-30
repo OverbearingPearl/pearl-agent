@@ -71,7 +71,9 @@ fn words_for_names(root: &Path, transcript: &Path, dialect: Dialect, tools: &[&s
     } else {
         "an image_url part"
     };
-    let transcript = transcript.display().to_string();
+    // `canonicalize` adds the `\\?\` prefix on Windows; the prompt names the
+    // path a person types, not the verbatim one.
+    let transcript = pearl_core::paths::display_path(transcript);
     crate::prompts::normal_ground(
         &instructions(root),
         &skills(root),

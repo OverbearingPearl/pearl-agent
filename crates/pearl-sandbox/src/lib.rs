@@ -331,7 +331,16 @@ pub fn spawn_with_options(
             cmd.process_group(0);
         }
     };
-    if policy == Policy::Full || already_confined() {
+    // On Windows a `Full` policy still goes through the Job Object in
+    // `windows::spawn_confined`: it confines nothing, but it is what makes a
+    // timeout end the whole process tree instead of the shell alone. Every
+    // other platform leaves `Full` as a plain spawn, exactly as before.
+    let plain = if cfg!(target_os = "windows") {
+        already_confined()
+    } else {
+        policy == Policy::Full || already_confined()
+    };
+    if plain {
         let mut cmd = std::process::Command::new(program);
         cmd.args(args).current_dir(root);
         cmd.env(CONFINED_ENV, "1");
@@ -420,6 +429,11 @@ const WINDOWS_REFUSALS: &[&str] = &[
     "拒绝访问",                 // Chinese (Simplified)
     "存取被拒",                 // Chinese (Traditional)
     "アクセスが拒否されました", // Japanese
+    "Zugriff verweigert",       // German
+    "Accès refusé",             // French
+    "Acceso denegado",          // Spanish
+    "액세스가 거부되었습니다",  // Korean
+    "Отказано в доступе",       // Russian
 ];
 
 /// Every refusal phrase this platform prints.

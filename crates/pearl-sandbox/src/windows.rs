@@ -33,10 +33,11 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::{Network, Policy};
@@ -348,91 +349,113 @@ pub fn spawn_confined(
             return Err(last_error());
         }
 
-        let sid = sid_for(root)?;
-
-        for drive in read_roots(root) {
-            if std::path::Path::new(&drive).parent().is_some() {
-                let _ = granted_path(sid, &drive, false, false);
-            }
-        }
-        for dir in program_dir(program) {
-            let mut parent = std::path::Path::new(&dir).parent();
-            while let Some(step) = parent {
-                if step.as_os_str().is_empty() {
-                    break;
-                }
-                let _ = granted_path(sid, &step.to_string_lossy(), false, false);
-                parent = step.parent();
-            }
-            let _ = granted_path(sid, &dir, false, false);
-            for child in dir_children(&dir) {
-                let _ = granted_path(sid, &child, false, false);
-            }
-        }
-        for null in ["\\\\.\\NUL", "NUL"] {
-            let _ = granted_path(sid, null, true, false);
-        }
-        if policy == Policy::ScratchOnly {
-            if let Some(dir) = scratch {
-                let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
-            }
-        }
-        if policy == Policy::WorkspaceWrite {
-            let _ = granted_path(sid, root, true, true);
-            for dir in crate::repository_dirs(std::path::Path::new(root)) {
-                let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
-            }
-            for dir in crate::scratch_dirs() {
-                let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
-            }
-            for dir in crate::cache_dirs() {
-                let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
-            }
-        }
-
+        // A `Full` policy confines nothing, but the Job Object stays: it is
+        // what makes a timeout stop the whole tree, and without it a shell's
+        // children outlive the kill. No AppContainer, no grants.
+        let confined = policy != Policy::Full;
         let mut made = CapabilitySids(Vec::new());
         let mut attributes: Vec<SID_AND_ATTRIBUTES> = Vec::new();
-        for name in capabilities(network) {
-            let name = wide(name);
-            let mut capability: PSID = std::ptr::null_mut();
-            if ConvertStringSidToSidW(name.as_ptr(), &mut capability) == 0 || capability.is_null() {
+        // Lives until the spawn returns, because the attribute list holds a
+        // pointer to it while `CreateProcessW` reads it.
+        #[allow(unused_assignments)]
+        let mut caps: Option<SECURITY_CAPABILITIES> = None;
+        let mut attr_list = if confined {
+            let sid = sid_for(root)?;
+
+            for drive in read_roots(root) {
+                if std::path::Path::new(&drive).parent().is_some() {
+                    let _ = granted_path(sid, &drive, false, false);
+                }
+            }
+            for dir in program_dir(program) {
+                let mut parent = std::path::Path::new(&dir).parent();
+                while let Some(step) = parent {
+                    if step.as_os_str().is_empty() {
+                        break;
+                    }
+                    let _ = granted_path(sid, &step.to_string_lossy(), false, false);
+                    parent = step.parent();
+                }
+                let _ = granted_path(sid, &dir, false, false);
+                for child in dir_children(&dir) {
+                    let _ = granted_path(sid, &child, false, false);
+                }
+            }
+            for null in ["\\\\.\\NUL", "NUL"] {
+                let _ = granted_path(sid, null, true, false);
+            }
+            if policy == Policy::ScratchOnly {
+                if let Some(dir) = scratch {
+                    let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
+                }
+            }
+            if policy == Policy::WorkspaceWrite {
+                let _ = granted_path(sid, root, true, true);
+                for dir in crate::repository_dirs(std::path::Path::new(root)) {
+                    let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
+                }
+                for dir in crate::scratch_dirs() {
+                    let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
+                }
+                for dir in crate::cache_dirs() {
+                    let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
+                }
+            }
+
+            for name in capabilities(network) {
+                let name = wide(name);
+                let mut capability: PSID = std::ptr::null_mut();
+                if ConvertStringSidToSidW(name.as_ptr(), &mut capability) == 0
+                    || capability.is_null()
+                {
+                    return Err(last_error());
+                }
+                made.0.push(capability);
+                attributes.push(SID_AND_ATTRIBUTES {
+                    Sid: capability,
+                    Attributes: SE_GROUP_ENABLED,
+                });
+            }
+
+            caps = Some(SECURITY_CAPABILITIES {
+                AppContainerSid: sid,
+                Capabilities: if attributes.is_empty() {
+                    std::ptr::null_mut()
+                } else {
+                    attributes.as_mut_ptr()
+                },
+                CapabilityCount: attributes.len() as u32,
+                Reserved: 0,
+            });
+
+            let mut attr_list = AttrList::new()?;
+            let held = caps.as_mut().expect("capabilities just set");
+            if UpdateProcThreadAttribute(
+                attr_list.as_mut_ptr(),
+                0,
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                held as *mut _ as *const _,
+                std::mem::size_of::<SECURITY_CAPABILITIES>(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            ) == 0
+            {
                 return Err(last_error());
             }
-            made.0.push(capability);
-            attributes.push(SID_AND_ATTRIBUTES {
-                Sid: capability,
-                Attributes: SE_GROUP_ENABLED,
-            });
-        }
-
-        let mut caps = SECURITY_CAPABILITIES {
-            AppContainerSid: sid,
-            Capabilities: if attributes.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                attributes.as_mut_ptr()
-            },
-            CapabilityCount: attributes.len() as u32,
-            Reserved: 0,
+            Some(attr_list)
+        } else {
+            None
         };
 
-        let mut attr_list = AttrList::new()?;
-        if UpdateProcThreadAttribute(
-            attr_list.as_mut_ptr(),
-            0,
-            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-            &mut caps as *mut _ as *const _,
-            std::mem::size_of::<SECURITY_CAPABILITIES>(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-        ) == 0
-        {
-            return Err(last_error());
-        }
-
         let mut si: STARTUPINFOEXW = std::mem::zeroed();
-        si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
-        si.lpAttributeList = attr_list.as_mut_ptr();
+        si.StartupInfo.cb = if attr_list.is_some() {
+            std::mem::size_of::<STARTUPINFOEXW>() as u32
+        } else {
+            std::mem::size_of::<windows_sys::Win32::System::Threading::STARTUPINFOW>() as u32
+        };
+        if let Some(list) = attr_list.as_mut() {
+            si.lpAttributeList = list.as_mut_ptr();
+        }
         use std::os::windows::io::AsRawHandle;
         let input_handle = input.as_raw_handle() as HANDLE;
         let output_handle = match &capture {
@@ -460,7 +483,17 @@ pub fn spawn_confined(
             std::ptr::null(),
             std::ptr::null(),
             inherit,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            // Suspended, because a process that starts running before its Job
+            // Object holds it can fork a child that the job never sees, and a
+            // timeout then kills the shell while its work lives on. Create,
+            // attach, resume.
+            (if confined {
+                EXTENDED_STARTUPINFO_PRESENT
+            } else {
+                0
+            }) | CREATE_NO_WINDOW
+                | CREATE_SUSPENDED
+                | CREATE_UNICODE_ENVIRONMENT,
             environment.as_ptr() as *const core::ffi::c_void,
             cwd.as_ptr(),
             &si.StartupInfo,
@@ -471,9 +504,16 @@ pub fn spawn_confined(
         }
         if AssignProcessToJobObject(job.0, pi.hProcess) == 0 {
             let said = last_error();
-            // The child is already running; do not leave it behind when its
-            // job could not take it.
+            // The child never ran; do not leave it behind when its job could
+            // not take it.
             TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return Err(said);
+        }
+        if ResumeThread(pi.hThread) == u32::MAX {
+            let said = last_error();
+            TerminateJobObject(job.0, 1);
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             return Err(said);

@@ -20,6 +20,19 @@ pub(crate) fn related(a: &std::path::Path, b: &std::path::Path) -> bool {
     pearl_core::paths::related(a, b)
 }
 
+/// The platform spelling of a path with the `\\?\` prefix and any `./` lead
+/// removed and the separators unified, keeping the case it was written in.
+#[cfg(windows)]
+fn plain_spelling(text: &str) -> String {
+    let mut text = text.trim_start_matches("./").to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        text = format!(r"\\{rest}");
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        text = rest.to_string();
+    }
+    text.replace('/', "\\")
+}
+
 /// Strip `root` from an absolute `path` using the platform's spelling rules.
 ///
 /// An exact prefix wins first, so Unix behaves exactly as before. On Windows
@@ -35,16 +48,30 @@ pub(crate) fn strip_root(
     #[cfg(windows)]
     {
         use std::path::PathBuf;
-        let path = pearl_core::paths::key(&path.to_string_lossy());
-        let root = pearl_core::paths::key(&root.to_string_lossy());
-        if root.is_empty() || !path.starts_with(&root) {
+        // The key folds case, unifies separators and drops `\\?\`, so it is
+        // what finds the prefix. The tail is then cut out of the original
+        // spelling: returning the folded text would hand the model
+        // `src\main.rs` for a file actually called `Src\Main.rs`.
+        let key = pearl_core::paths::key;
+        let seen = plain_spelling(&path.to_string_lossy());
+        let root_seen = plain_spelling(&root.to_string_lossy());
+        let folded: Vec<char> = seen.to_lowercase().chars().collect();
+        let root_key: Vec<char> = key(&root_seen).chars().collect();
+        if root_key.is_empty() || !folded.starts_with(&root_key) {
             return None;
         }
-        let tail = &path[root.len()..];
-        if tail.is_empty() {
+        if folded.len() == root_key.len() {
             return Some(PathBuf::new());
         }
-        return tail.strip_prefix('\\').map(PathBuf::from);
+        // A fold that changed the character count (some scripts expand) would
+        // misplace the cut; the folded tail is still the right answer there.
+        let rest = if seen.chars().count() == folded.len() {
+            String::from_iter(seen.chars().skip(root_key.len()))
+        } else {
+            String::from_iter(folded.iter().skip(root_key.len()).copied())
+        };
+        let rest = rest.strip_prefix('\\').unwrap_or(&rest);
+        return Some(PathBuf::from(rest));
     }
     #[cfg(not(windows))]
     {

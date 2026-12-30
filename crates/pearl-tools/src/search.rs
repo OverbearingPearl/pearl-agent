@@ -115,8 +115,26 @@ fn named(root: &Path, path: &Path, glob: &str) -> bool {
 }
 
 /// Whether one path segment answers to one glob segment (`*` and `?`).
+///
+/// Windows names are case-insensitive, so a glob that says `README*` answers
+/// for `readme.md` there. The comparison folds ASCII case on that platform
+/// only; Unix keeps its case-exact match.
 fn segment(name: &str, glob: &str) -> bool {
-    let (glob, name) = (glob.as_bytes(), name.as_bytes());
+    #[cfg(windows)]
+    {
+        return segment_bytes(
+            name.to_ascii_lowercase().as_bytes(),
+            glob.to_ascii_lowercase().as_bytes(),
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        segment_bytes(name.as_bytes(), glob.as_bytes())
+    }
+}
+
+/// The matcher itself, over bytes already folded the way the platform wants.
+fn segment_bytes(name: &[u8], glob: &[u8]) -> bool {
     let (mut g, mut n) = (0usize, 0usize);
     let (mut star, mut mark) = (usize::MAX, 0usize);
     while n < name.len() {

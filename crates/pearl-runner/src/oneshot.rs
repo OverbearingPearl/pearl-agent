@@ -62,6 +62,21 @@ pub(crate) fn instance_prompt(task: &str) -> String {
 
 /// The `system`, `release`, `version`, `machine` fields `platform.uname()`
 /// gives mini-swe-agent's template.
+///
+/// Windows ships no `uname`, so there the standard library's own constants
+/// name the machine. Four failed spawns would otherwise leave the template's
+/// `<system_information>` line blank.
+#[cfg(windows)]
+fn uname() -> (String, String, String, String) {
+    (
+        std::env::consts::OS.to_string(),
+        String::new(),
+        String::new(),
+        std::env::consts::ARCH.to_string(),
+    )
+}
+
+#[cfg(not(windows))]
 fn uname() -> (String, String, String, String) {
     let one = |flag: &str| {
         std::process::Command::new("uname")
