@@ -1,8 +1,6 @@
 //! Stories for the ignore rules that keep Pearl's runtime files out of git:
 //! what is missing, how it is added, and how the separate commit lands.
 
-#![cfg(not(windows))]
-
 use pearl_git::ignore::{COMMIT_MESSAGE, Kind, RULES, add, commit, ignored, missing, offer};
 use pearl_git::testkit::{commit_count, git, repo};
 use pearl_git::worktree::CommitOutcome;
