@@ -5066,6 +5066,37 @@ fn a_marked_list_in_one_draft_lands_one_row_per_item() {
 }
 
 #[rstest]
+fn a_semicolon_typed_then_deleted_lands_the_draft_as_one_row() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "修 oneshot bug；");
+    // The human typed the separator, then took it back and finished the
+    // sentence with a space instead: the draft that is sent carries no
+    // separator, so it names one task.
+    app.handle_key(key(KeyCode::Backspace));
+    type_text(&mut app, " 深挖 Windows 问题");
+    app.handle_key(key(KeyCode::Enter));
+
+    let titles: Vec<String> = app
+        .queue
+        .view()
+        .into_iter()
+        .map(|node| node.title)
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["修 oneshot bug 深挖 Windows 问题"],
+        "a deleted separator still split the draft: {:?}",
+        app.notice
+    );
+    assert!(
+        !said(&app, "added 2 rows"),
+        "the surface claimed a split the text no longer has: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
 fn a_single_command_stays_one_row() {
     let mut app = App::new(default_queue());
     app.handle_key(key(KeyCode::Char('a')));

@@ -34,7 +34,9 @@ pub fn split_tasks(text: &str) -> Vec<String> {
     let mut clean: Vec<String> = parts
         .into_iter()
         .map(|part| tidy(&part))
-        .filter(|part| !part.is_empty())
+        // A stray separator or bare list marker left at a draft's edge names
+        // no task: a row of nothing would sit in the queue asking for words.
+        .filter(|part| carries_words(part))
         .collect();
     if clean.len() < 2 {
         return vec![text.to_string()];
@@ -287,6 +289,14 @@ fn is_lead_in(text: &str) -> bool {
     text.ends_with([':', '：']) && text.chars().count() <= 40
 }
 
+/// Whether a split piece says anything -- a letter, a digit or a CJK
+/// character. A lone `-`, `•`, `。` or `；` left at a draft's edge or between
+/// two separators is not a task; putting it in its own row would ask the
+/// human to read a queue row that names nothing.
+fn carries_words(part: &str) -> bool {
+    part.chars().any(|c| c.is_alphanumeric())
+}
+
 /// Trim the separator punctuation a split left at a child's edge.
 fn tidy(part: &str) -> String {
     let mut text = part.trim();
@@ -337,6 +347,43 @@ mod tests {
                 "修改oneshot的bug",
                 "深挖windows的问题。对于后者提供解决方案即可"
             ]
+        );
+    }
+
+    #[test]
+    fn a_separator_at_either_end_never_becomes_a_row() {
+        // A separator the human left at the start or end of the draft is
+        // punctuation, not a task: no row may open for it.
+        assert_eq!(
+            split_tasks("修 oneshot bug；深挖 Windows 问题；"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+        assert_eq!(
+            split_tasks("；修 oneshot bug；深挖 Windows 问题"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+        assert_eq!(
+            split_tasks("修 oneshot bug；；深挖 Windows 问题"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+        // Only a separator is not a task list at all; the draft stays whole.
+        assert_eq!(split_tasks("；"), vec!["；"]);
+        assert_eq!(split_tasks("；修 oneshot bug"), vec!["；修 oneshot bug"]);
+    }
+
+    #[test]
+    fn a_bare_marker_line_never_becomes_a_row() {
+        assert_eq!(
+            split_tasks("- 修 oneshot bug\n-\n- 深挖 Windows 问题"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+        assert_eq!(
+            split_tasks("请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题\n-"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+        assert_eq!(
+            split_tasks("请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题\n。"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
         );
     }
 

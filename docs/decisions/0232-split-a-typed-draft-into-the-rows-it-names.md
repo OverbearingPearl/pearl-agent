@@ -38,9 +38,15 @@ split.
 `pearl_core::split_tasks` breaks a draft on boundaries already visible in its
 text: one non-empty line per task, bullet/numbered list markers, semicolons,
 and explicit Chinese/English "then/also" joins after punctuation. A short
-lead-in ending in a colon before a marked list is dropped. Fenced code blocks
+lead-in ending in a colon before a marked list is dropped. A piece that carries
+no word -- a separator or bare marker left at the draft's edge or between two
+separators -- is dropped rather than made a row of its own. Fenced code blocks
 and wrapped paragraphs without those boundaries stay one row, and at most
 eight rows come from one draft.
+
+The decision reads the draft as it stands at Enter and keeps no state between
+keystrokes: a separator typed and then deleted is not in the text sent, so the
+draft names one task and lands as one row.
 
 The surface applies the split when a human places a new task (`a`, `i` or the
 oneshot action), not to steering, answers or redirects. Children keep their
