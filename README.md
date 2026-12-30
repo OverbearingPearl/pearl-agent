@@ -163,7 +163,7 @@ context rewrite:
   instructions and a submodule row receives its own.
 - **Tool results are bounded once at the wire edge.** FreeHand bash keeps full
   output in its session's `log/outputs/` and shows a middle-truncated view
-  above 40,000 characters; file reads and searches have their own budgets; a
+  above 20,000 characters; file reads and searches have their own budgets; a
   mini-swe-agent observation above 10,000 characters keeps 5,000 from each
   end with `elided_chars`. The log still keeps the full result addressable by
   `seq`.

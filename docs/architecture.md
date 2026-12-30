@@ -1159,7 +1159,7 @@ note), with only the `bash` tool. Observations are JSON (head/tail elision above
 three consecutive failures end the row as `RepeatedFormatError`.
 
 FreeHand bash keeps full output under the row session's `log/outputs/` and
-shows a middle-truncated view above 40,000 characters; the product read and
+shows a middle-truncated view above 20,000 characters; the product read and
 search tools keep their own bounds, and mini-swe-agent elides observations above
 10,000 characters to 5,000 from each end. An image is sent for one model request
 and then its pixels are cleared from older messages; the label stays and `look`

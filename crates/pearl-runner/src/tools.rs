@@ -56,9 +56,9 @@ fn stamp(path: &Path) -> Stamp {
     }
 }
 
-/// The normal-row shell output bound, currently FreeHand's
-/// `tool_output_max_chars` default.
-const TOOL_OUTPUT_MAX_CHARS: usize = 40_000;
+/// The normal-row shell output bound. The full output remains on disk, so this
+/// keeps one result from filling a large share of the context window.
+const TOOL_OUTPUT_MAX_CHARS: usize = 20_000;
 /// The normal-row shell reads at most this much of an output file: all of it
 /// is no larger, otherwise the first and last 2 MB around an omission marker.
 const OUTPUT_HEAD_TAIL_BYTES: u64 = 4_000_000;
@@ -1531,6 +1531,33 @@ mod tests {
         assert!(out.content.ends_with("s]"), "{:?}", out.content);
         assert!(out.content.contains("[exit 0,"), "{:?}", out.content);
         assert!(session.path().join("log/outputs/t002_c1.txt").is_file());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn normal_bash_bounds_the_shown_output_but_keeps_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let mut tools =
+            ToolRegistry::new(root.path(), Policy::WorkspaceWrite).with_session(session.path());
+        let out = tools
+            .call("bash", json!({"command": "yes a | head -c 50000"}))
+            .await;
+        assert!(
+            out.content.contains("chars truncated; full output:"),
+            "the large output was not truncated: {out:?}"
+        );
+        assert!(
+            out.content.chars().count() < TOOL_OUTPUT_MAX_CHARS + 1_000,
+            "the shown output exceeded its bound: {}",
+            out.content.chars().count()
+        );
+        let file = session.path().join("log/outputs/t000_c1.txt");
+        assert!(
+            file.is_file() && std::fs::metadata(&file).unwrap().len() >= 50_000,
+            "the full output file was not kept at {}",
+            file.display()
+        );
     }
 
     #[tokio::test]
