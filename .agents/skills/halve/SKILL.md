@@ -376,7 +376,7 @@ that exists Windows startup and resource use are unmeasured.
   `docs/architecture.md`, `docs/roadmap.md`, and `docs/perf.md` with the before
   and after number, command and platform/sample for every axis, test time
   included, and the lane ladder beside each smoothness, resource and token row;
-  ADR (`scripts/adr new "Title"`) for each mechanism change.
+  ADR (`ci/adr.sh new "Title"`) for each mechanism change.
 - **Glossary** (`docs/glossary.md`) keeps up with the code: remove every term no
   longer used, add every new term and every term a reader must know, one word
   for one thing. When an ecosystem word would import a claim PEARL does not

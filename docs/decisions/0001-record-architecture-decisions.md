@@ -24,8 +24,8 @@ log re-argues the same point or quietly contravenes a settled one.
 ## Decision
 
 We record decisions as `NNNN-kebab-title.md` in `docs/decisions/`, issued by
-`scripts/adr`, which repairs the numbering lock and rebuilds the table of
-contents after every command. A record carries Context, Options considered,
+`ci/adr.sh` (the shared suite script, formerly `scripts/adr`), which repairs
+the numbering lock and rebuilds the table of contents after every command. A record carries Context, Options considered,
 Decision, and Consequences ending in a `Cost:` line. A superseded record moves
 to `superseded/` and links both ways.
 

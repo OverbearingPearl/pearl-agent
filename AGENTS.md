@@ -63,7 +63,7 @@
 
 - Location: `docs/decisions/NNNN-kebab-title.md`; numbering lock
   `.adr-sequence.lock`; `decisions.md` is generated.
-- Create with `scripts/adr new "Title"`.
+- Create with `ci/adr.sh new "Title"`.
 - Format: `# N. Title`, `Date: YYYY-MM-DD`, `## Status`, `## Context`,
   `## Options considered`, `## Decision`, `## Consequences` ending with `Cost:`.
 - Status: Proposed / Accepted / Deprecated / Superseded by / Amended by.

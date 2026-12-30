@@ -5,6 +5,18 @@
 page lists what this repository had to work around and what came of it, so the
 next pull has the evidence at hand instead of a re-derivation.
 
+## Landed in ci-rust 9e1d11a
+
+The last two open items were asked upstream and came back:
+
+- `[size]` takes `max-lines` and `max-large`, `[coverage]` takes
+  `min-percent`, and the gated forms are `make size-check` and
+  `make coverage-check` (they report unless a ceiling is set). The CI size and
+  coverage actions call the `-check` forms.
+- `scripts/adr` is now `ci/adr.sh`, shared by every project that pulls the
+  suite; this repository's copy is deleted and its docs point at
+  `ci/adr.sh`.
+
 ## Landed in ci-rust 76fd948
 
 The three defects this repository carried local workarounds for were fixed
@@ -34,9 +46,7 @@ target in `config/targets.mk`, and the extra `perf budgets` step in
 `.github/workflows/perf.yml` are gone (`make perf-check` is the gate), and
 `config/ci.toml` no longer repeats the `dbg!` ban or the `[size] skip` list.
 
-## Still open, smaller
+## Still open
 
-- `make size` and `make coverage` are reports with no budget mechanism; a
-  project that wants a ceiling has to write its own check.
-- `scripts/adr` exists in this repository and is a candidate for sharing with
-  the rest of the pearl family (not yet asked upstream).
+Nothing outstanding from this repository. Both smaller items above landed in
+ci-rust 9e1d11a.
