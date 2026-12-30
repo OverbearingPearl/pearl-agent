@@ -137,29 +137,12 @@ impl Entry {
         }
     }
 
-    /// Everything this record puts on the wire, as far as a token count is
-    /// concerned: its text, and the calls it asked for.
-    /// A message that asks for six tools carries six arguments, and the
-    /// endpoint bills for every character of them.
-    pub fn weighed(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.content.as_str()).chain(self.calls.as_deref())
-    }
-
     /// The same entry, carrying pictures on the wire. Text and pictures go
     /// together; an entry that names `图1` without the part is a contradiction
     /// the model cannot resolve.
     pub fn with_images(mut self, images: Vec<pearl_image::ImageRef>) -> Self {
         self.images = images;
         self
-    }
-
-    /// The pictures' conservative token estimate. Never a bill: the endpoint
-    /// reports the invoice. It exists so a request full of pictures compresses
-    /// before it reaches the window, not after.
-    pub fn image_tokens(&self) -> u32 {
-        self.images
-            .iter()
-            .fold(0u32, |n, image| n.saturating_add(image.tokens))
     }
 }
 

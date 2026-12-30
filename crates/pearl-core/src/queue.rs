@@ -651,39 +651,6 @@ impl Queue {
         self.tree().lines.len()
     }
 
-    /// The last `last` settled rows that spent a round, priced or not.
-    pub fn settled(
-        &self,
-        last: usize,
-    ) -> Vec<(
-        String,
-        Option<&'static str>,
-        Option<crate::Plan>,
-        pearl_cost::Cost,
-    )> {
-        let tree = self.tree();
-        let mut rows: Vec<_> = tree
-            .nodes
-            .values()
-            .filter(|n| n.cost.rounds > 0)
-            .filter_map(|n| {
-                let ending = match n.state {
-                    NodeState::Done => None,
-                    NodeState::Cancelled => Some("stopped"),
-                    NodeState::Failed => Some("failed"),
-                    _ => return None,
-                };
-                Some((n.serial, n.title.clone(), ending, n.plan, n.cost))
-            })
-            .collect();
-        rows.sort_by_key(|(serial, ..)| *serial);
-        let from = rows.len().saturating_sub(last);
-        rows[from..]
-            .iter()
-            .map(|(_, title, ending, plan, cost)| (title.clone(), *ending, *plan, *cost))
-            .collect()
-    }
-
     /// A snapshot of one node.
     pub fn get(&self, id: NodeId) -> Option<Node> {
         self.tree().nodes.get(&id).cloned()
@@ -1986,17 +1953,6 @@ impl Queue {
         self.tree().note(id, act)
     }
 
-    pub fn plan(&self, id: NodeId) -> Option<crate::Plan> {
-        self.get(id).and_then(|n| n.plan)
-    }
-
-    pub fn plan_the_row(&self, id: NodeId, plan: crate::Plan) -> Result<()> {
-        let mut tree = self.tree();
-        let node = tree.node_mut_report_state(id)?;
-        node.plan = Some(plan);
-        Ok(())
-    }
-
     /// Charge the round's last bill with the time its tools ran. The round's
     /// `ms` stays the clock the human watched and grows by the same amount;
     /// `tool_ms` is the part that was tools, so the wait for the endpoint is
@@ -2269,10 +2225,6 @@ impl Queue {
         }
         tree.node_mut(id)?.commits = commits;
         Ok(())
-    }
-
-    pub fn handover_of(&self, id: NodeId) -> Option<String> {
-        self.tree().nodes.get(&id).and_then(|n| n.handover.clone())
     }
 
     pub fn handovers(&self) -> HashMap<String, String> {

@@ -469,28 +469,6 @@ pub fn lanes(settings: &pearl_settings::Settings) -> usize {
         .unwrap_or_else(|| settings.lanes())
 }
 
-/// The same launch with the surface's discovery scope. A key that puts an
-/// ignored path back into reach reaches the runner's next search this way.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
-    root: PathBuf,
-    queue: Queue,
-    provider: P,
-    store: Store,
-    settings: pearl_settings::Settings,
-    gauge: pearl_gauge::Gauge,
-    scope: Scope,
-    policy: Policy,
-    network: Network,
-) -> (
-    tokio::sync::watch::Sender<bool>,
-    tokio::task::JoinHandle<Result<usize, RunnerError>>,
-) {
-    spawn_runner_with(
-        root, queue, provider, store, settings, gauge, scope, policy, network, None,
-    )
-}
-
 /// The same launch with a surface to read: the `surface` host tool answers
 /// from the feed the live loop publishes, so a task can see the frame on the
 /// glass and the report past the page.

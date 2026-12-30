@@ -264,6 +264,35 @@ async fn given_a_tool_request_when_run_then_the_tool_runs_and_the_loop_finishes(
     );
 }
 
+#[rstest]
+#[tokio::test]
+async fn given_a_look_call_when_run_then_the_answer_logs_the_picture_reference() {
+    let dir = TempDir::new().unwrap();
+    let image_path = dir.path().join("shot.png");
+    let bytes = b"not-a-real-png-but-fingerprinted";
+    std::fs::write(&image_path, bytes).unwrap();
+    let reference = pearl_image::ImageRef::new("1", &image_path, bytes).unwrap();
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let provider = ToolThenFinal {
+        calls: AtomicUsize::new(0),
+        tool: "look",
+        args: r#"{"name":"shot.png"}"#,
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("look at the picture");
+    a.queue.attach_images(id, vec![reference]).unwrap();
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let entries = a.log().read().unwrap();
+    let answer = entries
+        .iter()
+        .find(|entry| entry.call.as_deref() == Some("call_1"))
+        .expect("the look answer was not logged");
+    assert_eq!(answer.images.len(), 1, "the picture reference was lost");
+    assert_eq!(answer.images[0].label, "1");
+}
+
 #[tokio::test]
 async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_each_one_asked_for()
 {

@@ -14,9 +14,6 @@ use pearl_cost::{Bill, Cost};
 #[derive(Debug)]
 struct Reading {
     prompt_tokens: u32,
-    /// How many of the latest request's prompt tokens the provider served
-    /// from cache, or `None` until a request reported its cache share.
-    last_cached: Option<u32>,
     /// What the whole log has been billed, seeded bills included: the
     /// dashboard draws a lifetime curve, the status line names this launch.
     cost: Cost,
@@ -123,17 +120,6 @@ impl Sticky {
     }
 }
 
-/// The endpoint's worst readings inside the last minute, as older callers
-/// read them: the slowest first-token wait and the lowest decode rate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EndpointPeak {
-    /// The slowest first-token wait of the last minute, in milliseconds.
-    pub ttft_ms: u32,
-    /// The slowest decode rate of the last minute, in output tokens per
-    /// second, or `None` when no streamed reply reported one.
-    pub decode_per_s: Option<u32>,
-}
-
 /// What the status row shows for the endpoint over the last minute: the
 /// average a person feels and the worst case that triggers an alert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +142,6 @@ impl Default for Reading {
     fn default() -> Self {
         Self {
             prompt_tokens: 0,
-            last_cached: None,
             cost: Cost::default(),
             launched: Cost::default(),
             prompt_total: 0,
@@ -210,7 +195,6 @@ impl Gauge {
     pub fn spent_at(&self, prompt_tokens: u32, at: i64) {
         let mut r = self.reading();
         r.prompt_tokens = prompt_tokens;
-        r.last_cached = None;
         r.fill_peak.record(at, prompt_tokens);
     }
 
@@ -220,13 +204,12 @@ impl Gauge {
         self.spent_with_cache_at(prompt_tokens, cached, now_millis());
     }
 
-    /// The same report at `at`: the fill peak and the cache peak both slide
+    /// The same report at `at`: the fill peak and the cache share both slide
     /// from the moment the endpoint answered, not from the moment the screen
     /// next looked.
     pub fn spent_with_cache_at(&self, prompt_tokens: u32, cached: u32, at: i64) {
         let mut r = self.reading();
         r.prompt_tokens = prompt_tokens;
-        r.last_cached = Some(cached);
         r.prompt_total += u64::from(prompt_tokens);
         r.cache_hit += u64::from(cached);
         r.fill_peak.record(at, prompt_tokens);
@@ -248,23 +231,6 @@ impl Gauge {
         Some((r.cache_hit * 100 / r.prompt_total) as u32)
     }
 
-    /// The share of the latest billed request's prompt the provider served
-    /// from cache, across every line this launch runs -- the same round the
-    /// status row's window fill stands at -- or `None` before a request has
-    /// reported its cache share.
-    ///
-    /// `cache_rate` sums the whole launch; this is the one round whose fill
-    /// the window shows, so a prefix that just stopped being cached is seen
-    /// on the next answer instead of being averaged into an old total.
-    pub fn last_cache_rate(&self) -> Option<u32> {
-        let r = self.reading();
-        let cached = r.last_cached?.min(r.prompt_tokens);
-        if r.prompt_tokens == 0 {
-            return None;
-        }
-        Some((u64::from(cached) * 100 / u64::from(r.prompt_tokens)) as u32)
-    }
-
     pub fn prompt_tokens(&self) -> u32 {
         self.reading().prompt_tokens
     }
@@ -282,18 +248,6 @@ impl Gauge {
         self.reading().fill_peak.read(now).unwrap_or(0)
     }
 
-    /// The worst cache share the last minute saw, or `None` before a request
-    /// has reported its cache share. Kept for the alert; the row shows
-    /// [`Gauge::cache_window`]'s average.
-    pub fn peak_cache_rate(&self) -> Option<u32> {
-        self.peak_cache_rate_at(now_millis())
-    }
-
-    /// The same worst share at `now`.
-    pub fn peak_cache_rate_at(&self, now: i64) -> Option<u32> {
-        self.reading().cache_worst.read(now)
-    }
-
     /// The cache average the status row shows and the worst share that raises
     /// its alert, over the sliding minute.
     pub fn cache_window(&self) -> Option<CacheWindow> {
@@ -306,24 +260,6 @@ impl Gauge {
         let average = r.cache_average.read(now)?;
         let worst = r.cache_worst.read(now).unwrap_or(average);
         Some(CacheWindow { average, worst })
-    }
-
-    /// The endpoint's worst readings inside the last minute, or `None` before
-    /// a reply reported its timing. Kept for callers that still want the
-    /// worst case; the row reads [`Gauge::endpoint_window`].
-    pub fn endpoint_peak(&self) -> Option<EndpointPeak> {
-        self.endpoint_peak_at(now_millis())
-    }
-
-    /// The same worst-case reading at `now`.
-    pub fn endpoint_peak_at(&self, now: i64) -> Option<EndpointPeak> {
-        let mut r = self.reading();
-        let ttft_ms = r.ttft_worst.read(now)?;
-        let decode_per_s = r.decode_worst.read(now);
-        Some(EndpointPeak {
-            ttft_ms,
-            decode_per_s,
-        })
     }
 
     /// The endpoint window the status row shows: the average first-token wait
@@ -568,11 +504,6 @@ impl Gauge {
         let mut r = self.reading();
         let fill = r.fill_peak.read(now_millis()).unwrap_or(0);
         format!("{}k/{}k", fill / 1000, window / 1000)
-    }
-
-    /// The whole reading as one line, for the surfaces that have one line.
-    pub fn describe(&self, window: u32) -> String {
-        self.fill(window)
     }
 }
 

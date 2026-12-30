@@ -106,8 +106,8 @@ it changed (up to three path names, the rest counted), what it committed, what
 it promised and spent, and for a `Done` row the last line it established.
 Rebuilt deterministically from the settled node, clipped, and never a second
 model call. Written by a row that settles and read when a later row's view
-collapses the settled row to one line (`leave(id, handover)`, `handover_of`,
-`handovers`); it lives on the node rather than in an entry, so what a row hands
+collapses the settled row to one line (`leave(id, handover)`, `handovers`); it
+lives on the node rather than in an entry, so what a row hands
 on is one line and not a second conversation.
 
 ### Steering

@@ -167,16 +167,6 @@ impl Store {
         Ok((before, after))
     }
 
-    /// The newest sequence number written, so a page can name the range it
-    /// stands in for. Zero when nothing has been written yet.
-    pub fn watermark(&self) -> u64 {
-        let journal = self
-            .journal
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        journal.next_seq.saturating_sub(1)
-    }
-
     /// The newest queue snapshot of the conversation the last launch began.
     ///
     /// A snapshot belongs to the run that wrote it. Reading the newest one in
@@ -283,17 +273,6 @@ impl Store {
     /// report is not a second window on that child's conversation.
     pub fn peek(path: impl AsRef<Path>) -> Result<Vec<Entry>> {
         Self::read_some(path.as_ref(), &[])
-    }
-
-    /// Read the log for a view: every record except the roles a view drops.
-    /// A list snapshot is the surface's state and never a message (ADR 29), and
-    /// a night of them is most of a long log. Skipping them here means their
-    /// bytes are never turned into a String at all, so asking one question pays
-    /// for the conversation rather than for the whole list. `read` still
-    /// answers with everything: the surface restores from it, and the file is
-    /// the record either way.
-    pub fn read_for_view(&self) -> Result<Vec<Entry>> {
-        Self::read_some(&self.path, crate::view::NOT_MESSAGES)
     }
 
     /// How many records the log holds, without holding them.

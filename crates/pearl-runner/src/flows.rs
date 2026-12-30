@@ -73,6 +73,10 @@ impl RowTotals {
 struct ToolResult {
     content: String,
     images: Vec<ImagePart>,
+    /// Picture references written to the log beside the answer. The wire
+    /// carries decoded parts; the log keeps only the references so a replay
+    /// can send the same pixels without copying the file.
+    log_images: Vec<pearl_image::ImageRef>,
     outcome: Option<pearl_cost::RoundOutcome>,
     notice: Option<String>,
     raw_for_log: Option<pearl_tools::ToolOutput>,
@@ -83,6 +87,7 @@ impl ToolResult {
         Self {
             content,
             images: Vec::new(),
+            log_images: Vec::new(),
             outcome: None,
             notice: None,
             raw_for_log: None,
@@ -707,12 +712,15 @@ impl<P: Provider + Sync> Runner<P> {
                     .run_normal_tool(id, call, args.clone(), Some(&root))
                     .await?;
                 let said = result.content.clone();
-                let seq = if result.images.is_empty() {
-                    self.store.append_answered(call.id.clone(), said.clone())?
+                if result.log_images.is_empty() {
+                    self.store.append_answered(call.id.clone(), said.clone())?;
                 } else {
-                    self.store.append_answered(call.id.clone(), said.clone())?
-                };
-                let _ = seq;
+                    self.store.append_answered_with_images(
+                        call.id.clone(),
+                        said.clone(),
+                        result.log_images,
+                    )?;
+                }
                 if let Some(output) = &result.raw_for_log
                     && let Some(outcome) = outcome_of(&call.function.name, output)
                 {
@@ -847,6 +855,7 @@ impl<P: Provider + Sync> Runner<P> {
                 Ok(ToolResult {
                     content: said,
                     images: parts,
+                    log_images: refs,
                     outcome: None,
                     notice: None,
                     raw_for_log: None,
@@ -862,6 +871,7 @@ impl<P: Provider + Sync> Runner<P> {
                 Ok(ToolResult {
                     content: output.content.clone(),
                     images: Vec::new(),
+                    log_images: Vec::new(),
                     outcome: outcome_of(name, &output),
                     notice: output.notice.clone(),
                     raw_for_log: Some(output),

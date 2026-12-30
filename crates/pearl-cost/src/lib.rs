@@ -170,13 +170,6 @@ impl Cost {
         self.rounds == 0
     }
 
-    /// The time alone, for a round's detail line: the wait with a tenth below a
-    /// minute, matching the round line above it, where `describe_time_seconds`
-    /// is the whole-second reading a live list row is redrawn with.
-    pub fn describe_time(&self) -> String {
-        elapsed(self.ms)
-    }
-
     pub fn describe(&self) -> String {
         format!(
             "↑{} ↓{} {}",

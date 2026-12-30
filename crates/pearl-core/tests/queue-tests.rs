@@ -1484,7 +1484,6 @@ fn given_a_running_row_when_report_only_fields_are_written_then_the_row_cache_st
     q.note(id, "reading").unwrap();
     q.thought(id, "thinking").unwrap();
     q.notice(id, 0, "noted").unwrap();
-    q.plan_the_row(id, pearl_core::Plan::new(1, 2, 3)).unwrap();
     q.round_began(id, std::time::Instant::now());
     q.leave(id, "handing over").unwrap();
     q.attach_images(id, vec![image]).unwrap();
@@ -1573,10 +1572,6 @@ fn given_a_serialized_field_when_it_is_written_then_the_state_revision_moves(
         }};
     }
 
-    moves_state!(
-        "plan",
-        q.plan_the_row(id, pearl_core::Plan::new(1, 2, 3)).unwrap()
-    );
     moves_state!("notice", q.notice(id, 1, "noted").unwrap());
     moves_state!("leave", q.leave(id, "handing over").unwrap());
     moves_state!(

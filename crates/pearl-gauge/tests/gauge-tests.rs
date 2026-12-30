@@ -15,20 +15,16 @@ fn given_a_shared_gauge_when_the_runner_reports_a_cost_then_the_surface_sees_it(
 }
 
 #[rstest]
-fn given_a_gauge_and_a_window_when_it_is_described_then_it_reads_as_fill() {
+fn given_a_gauge_and_a_window_when_it_is_filled_then_it_reads_as_fill() {
     let gauge = Gauge::new();
     gauge.spent(48_000);
-    let line = gauge.describe(128_000);
-    assert!(line.contains("48"), "{line}");
-    assert!(line.contains("128"), "{line}");
-    assert!(!line.contains("folded"), "{line}");
+    assert_eq!(gauge.fill(128_000), "48k/128k");
 }
 
 #[rstest]
-fn given_no_cost_yet_when_it_is_described_then_it_says_nothing_is_measured() {
+fn given_no_cost_yet_when_it_is_filled_then_it_says_nothing_is_measured() {
     let gauge = Gauge::new();
-    let line = gauge.describe(128_000);
-    assert!(line.contains("0k/128k"), "{line}");
+    assert_eq!(gauge.fill(128_000), "0k/128k");
 }
 
 #[rstest]
@@ -136,27 +132,22 @@ fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
 }
 
 #[rstest]
-fn given_nothing_billed_when_the_latest_cache_rate_is_read_then_it_is_unknown() {
+fn given_nothing_billed_when_the_cache_window_is_read_then_it_is_unknown() {
     let gauge = Gauge::new();
-    assert_eq!(gauge.last_cache_rate(), None);
+    assert_eq!(gauge.cache_window(), None);
     gauge.spent(12_000);
     assert_eq!(
-        gauge.last_cache_rate(),
+        gauge.cache_window(),
         None,
         "a prompt size with no cache report invented a rate"
     );
 }
 
-/// The status row shows the one round the window fill stands at, not the
-/// launch's running average: a prefix that just stopped being cached should
-/// read as a fall on the next answer, not be averaged into an old total.
 #[rstest]
-fn given_two_rounds_when_the_latest_cache_rate_is_read_then_it_names_only_the_last() {
+fn given_two_rounds_when_the_launch_cache_rate_is_read_then_it_sums_every_billed_prompt() {
     let gauge = Gauge::new();
     gauge.spent_with_cache(10_000, 9_500);
-    assert_eq!(gauge.last_cache_rate(), Some(95));
     gauge.spent_with_cache(20_000, 10_000);
-    assert_eq!(gauge.last_cache_rate(), Some(50));
     assert_eq!(
         gauge.cache_rate(),
         Some(65),
@@ -168,14 +159,27 @@ fn given_two_rounds_when_the_latest_cache_rate_is_read_then_it_names_only_the_la
 fn given_a_round_that_served_nothing_from_cache_then_the_rate_is_zero() {
     let gauge = Gauge::new();
     gauge.spent_with_cache(1_000, 0);
-    assert_eq!(gauge.last_cache_rate(), Some(0));
+    assert_eq!(
+        gauge.cache_window(),
+        Some(pearl_gauge::CacheWindow {
+            average: 0,
+            worst: 0,
+        })
+    );
+    assert_eq!(gauge.cache_rate(), Some(0));
 }
 
 #[rstest]
 fn given_a_cache_count_larger_than_the_prompt_then_the_rate_is_capped() {
     let gauge = Gauge::new();
     gauge.spent_with_cache(1_000, 1_200);
-    assert_eq!(gauge.last_cache_rate(), Some(100));
+    assert_eq!(
+        gauge.cache_window(),
+        Some(pearl_gauge::CacheWindow {
+            average: 100,
+            worst: 100,
+        })
+    );
 }
 
 /// The bills are read off the log beside the surface now, so the meter must
@@ -323,27 +327,46 @@ fn given_two_fills_inside_a_minute_when_the_peak_is_read_then_it_names_the_fulle
     assert_eq!(gauge.peak_prompt_tokens_at(at + 200_000), 18_000);
 }
 
-/// The worst cache share inside the minute, not the latest answer's: one cold
-/// round is the reading worth seeing, and it stays on the row for the minute
-/// after it.
+/// The status row reads the cache share as a sliding minute, held past the
+/// last sample until the next one arrives; a cold round stays visible in the
+/// window's worst reading for the minute after it.
 #[rstest]
-fn given_a_cold_round_inside_the_minute_when_the_cache_peak_is_read_then_it_holds_the_worst_share()
-{
+fn given_a_cold_round_inside_the_minute_when_the_cache_window_is_read_then_it_holds_the_worst_share()
+ {
     let gauge = Gauge::new();
     let at = 2_000_000_000_000i64;
     gauge.spent_with_cache_at(10_000, 9_800, at);
     gauge.spent_with_cache_at(10_000, 5_000, at + 5_000);
     gauge.spent_with_cache_at(10_000, 9_900, at + 10_000);
-    assert_eq!(gauge.peak_cache_rate_at(at + 10_000), Some(50));
-    assert_eq!(gauge.peak_cache_rate_at(at + 120_000), Some(50));
+    assert_eq!(
+        gauge.cache_window_at(at + 10_000),
+        Some(pearl_gauge::CacheWindow {
+            average: 82,
+            worst: 50,
+        })
+    );
+    assert_eq!(
+        gauge.cache_window_at(at + 120_000),
+        Some(pearl_gauge::CacheWindow {
+            average: 82,
+            worst: 50,
+        })
+    );
     gauge.spent_with_cache_at(10_000, 9_900, at + 120_000);
-    assert_eq!(gauge.peak_cache_rate_at(at + 120_000), Some(99));
+    assert_eq!(
+        gauge.cache_window_at(at + 120_000),
+        Some(pearl_gauge::CacheWindow {
+            average: 99,
+            worst: 99,
+        })
+    );
 }
 
-/// The endpoint's state as the row reads it: the slowest first-token wait and
-/// the lowest decode rate inside the minute, held after it.
+/// The endpoint's state as the row reads it: the average and slowest
+/// first-token wait and the average and lowest decode rate inside the minute,
+/// held after it until a new reply arrives.
 #[rstest]
-fn given_a_slow_reply_inside_the_minute_when_the_endpoint_peak_is_read_then_it_holds_the_slowest() {
+fn given_a_slow_reply_inside_the_minute_when_the_endpoint_window_is_read_then_it_holds_the_worst() {
     let gauge = Gauge::new();
     let at = 2_000_000_000_000i64;
     let reply = |ttft: u64, decode_ms: u64, down: u32| pearl_cost::Cost {
@@ -355,45 +378,53 @@ fn given_a_slow_reply_inside_the_minute_when_the_endpoint_peak_is_read_then_it_h
     };
     gauge.charge_at(reply(800, 2_000, 500), at);
     assert_eq!(
-        gauge.endpoint_peak_at(at),
-        Some(pearl_gauge::EndpointPeak {
-            ttft_ms: 800,
-            decode_per_s: Some(250),
+        gauge.endpoint_window_at(at),
+        Some(pearl_gauge::EndpointWindow {
+            ttft_avg_ms: 800,
+            ttft_worst_ms: 800,
+            decode_avg_per_s: Some(250),
+            decode_worst_per_s: Some(250),
         })
     );
     gauge.charge_at(reply(5_200, 5_000, 750), at + 5_000);
     assert_eq!(
-        gauge.endpoint_peak_at(at + 5_000),
-        Some(pearl_gauge::EndpointPeak {
-            ttft_ms: 5_200,
-            decode_per_s: Some(150),
+        gauge.endpoint_window_at(at + 5_000),
+        Some(pearl_gauge::EndpointWindow {
+            ttft_avg_ms: 3_000,
+            ttft_worst_ms: 5_200,
+            decode_avg_per_s: Some(200),
+            decode_worst_per_s: Some(150),
         })
     );
     assert_eq!(
-        gauge.endpoint_peak_at(at + 120_000),
-        Some(pearl_gauge::EndpointPeak {
-            ttft_ms: 5_200,
-            decode_per_s: Some(150),
+        gauge.endpoint_window_at(at + 120_000),
+        Some(pearl_gauge::EndpointWindow {
+            ttft_avg_ms: 3_000,
+            ttft_worst_ms: 5_200,
+            decode_avg_per_s: Some(200),
+            decode_worst_per_s: Some(150),
         }),
         "a quiet minute dropped the slow reading"
     );
     gauge.charge_at(reply(700, 2_000, 540), at + 120_000);
     assert_eq!(
-        gauge.endpoint_peak_at(at + 120_000),
-        Some(pearl_gauge::EndpointPeak {
-            ttft_ms: 700,
-            decode_per_s: Some(270),
+        gauge.endpoint_window_at(at + 120_000),
+        Some(pearl_gauge::EndpointWindow {
+            ttft_avg_ms: 700,
+            ttft_worst_ms: 700,
+            decode_avg_per_s: Some(270),
+            decode_worst_per_s: Some(270),
         }),
         "the slow minute outlived its own window"
     );
 }
 
 #[rstest]
-fn given_a_reply_that_never_streamed_when_the_endpoint_peak_is_read_then_it_is_unknown() {
+fn given_a_reply_that_never_streamed_when_the_endpoint_window_is_read_then_it_is_unknown() {
     let gauge = Gauge::new();
     let at = 2_000_000_000_000i64;
     gauge.charge_at(pearl_cost::Cost::round(1_000, 100, 500), at);
-    assert_eq!(gauge.endpoint_peak_at(at), None);
+    assert_eq!(gauge.endpoint_window_at(at), None);
 }
 
 /// The status row shows the steady average of a reading over the last minute
@@ -412,7 +443,6 @@ fn given_cache_samples_inside_a_minute_the_window_reports_the_average_and_the_wo
             worst: 50,
         })
     );
-    assert_eq!(gauge.peak_cache_rate_at(at + 2_000), Some(50));
 }
 
 #[rstest]
@@ -436,13 +466,6 @@ fn given_endpoint_samples_inside_a_minute_the_window_reports_averages_and_worst_
             ttft_worst_ms: 5_200,
             decode_avg_per_s: Some(223),
             decode_worst_per_s: Some(150),
-        })
-    );
-    assert_eq!(
-        gauge.endpoint_peak_at(at + 2_000),
-        Some(pearl_gauge::EndpointPeak {
-            ttft_ms: 5_200,
-            decode_per_s: Some(150),
         })
     );
 }

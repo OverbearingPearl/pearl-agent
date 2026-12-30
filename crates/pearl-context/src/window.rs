@@ -51,11 +51,6 @@ impl ContextBudget {
         }
     }
 
-    /// The policy for a model id.
-    pub fn for_model(model: &str) -> Self {
-        Self::for_window(context_window_for_model(model))
-    }
-
     /// Whether a request of `tokens` has reached the compression line.
     pub fn reached(&self, tokens: u32) -> bool {
         tokens >= self.compress_at
