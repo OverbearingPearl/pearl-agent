@@ -65,8 +65,8 @@ impl ImageMime {
     }
 }
 
-/// What a row keeps. The bytes are not here: a fold keeps references, and a
-/// log that held every picture would be a second, unbillable store.
+/// What a row keeps. The bytes are not here: compression keeps references,
+/// and a log that held every picture would be a second, unbillable store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ImageRef {
@@ -81,7 +81,7 @@ pub struct ImageRef {
     /// finds is still the picture the row was sent.
     pub fingerprint: u128,
     /// A conservative pre-flight estimate. Never billed: the endpoint's own
-    /// `usage` is the invoice. Used only to decide when to fold.
+    /// `usage` is the invoice. Used only to decide when to compress.
     pub tokens: u32,
 }
 
@@ -199,7 +199,7 @@ pub fn shrink_to_fit(bytes: &[u8], max_bytes: usize) -> Option<FittedImage> {
 /// PNG carries its pixel size in the header, so its area can be named. For
 /// the compressed formats there is no decoder here; four times the byte count
 /// is a deliberately high stand-in. An estimate is never a bill: it only
-/// decides how soon the history folds.
+/// decides how soon the history compresses.
 pub fn estimate_tokens(bytes: &[u8], width: Option<u32>, height: Option<u32>) -> u32 {
     let pixels = match (width, height) {
         (Some(w), Some(h)) => u64::from(w).saturating_mul(u64::from(h)),

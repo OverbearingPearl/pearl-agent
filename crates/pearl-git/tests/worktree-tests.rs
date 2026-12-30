@@ -715,7 +715,7 @@ fn given_a_superproject_with_a_submodule_when_repositories_are_listed_then_the_s
         &["submodule", "add", "-q", &sub_text, "libs/sub"],
     );
     git(sup.path(), &["commit", "-qm", "add sub"]);
-    let repos = pearl_git::worktree::repositories(sup.path());
+    let repos = pearl_git::submodule::repositories(sup.path());
     assert_eq!(
         repos[0].0,
         sup.path().file_name().unwrap().to_string_lossy()
@@ -735,7 +735,7 @@ fn given_a_superproject_with_a_submodule_when_repositories_are_listed_then_the_s
 fn given_a_repository_without_gitmodules_when_repositories_are_listed_then_only_the_root_is_named()
 {
     let dir = repo();
-    let repos = pearl_git::worktree::repositories(dir.path());
+    let repos = pearl_git::submodule::repositories(dir.path());
     assert_eq!(
         repos.len(),
         1,
@@ -1050,22 +1050,22 @@ fn given_overlapping_submodule_names_when_a_task_names_one_then_only_that_one_is
         ("sub2".to_string(), root.join("libs/sub2")),
     ];
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "fix parser-core lexer"),
+        pearl_git::submodule::named_submodules(&repos, "fix parser-core lexer"),
         vec![2],
         "a longer sibling name also matched the shorter submodule name"
     );
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "touch vendored/parser-core/src/lib.rs"),
+        pearl_git::submodule::named_submodules(&repos, "touch vendored/parser-core/src/lib.rs"),
         vec![2],
         "a longer sibling path also matched the shorter submodule path"
     );
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "touch libs/sub2/file.rs"),
+        pearl_git::submodule::named_submodules(&repos, "touch libs/sub2/file.rs"),
         vec![4],
         "sub2 matched the prefix path of sub"
     );
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "fix parser and parser-core"),
+        pearl_git::submodule::named_submodules(&repos, "fix parser and parser-core"),
         vec![1, 2],
         "a task naming both submodules must still report both"
     );
@@ -1086,7 +1086,7 @@ fn given_a_release_script_at_the_root_when_a_task_names_it_with_submodules_then_
         ("sub".to_string(), root.join("libs/sub")),
     ];
     assert_eq!(
-        pearl_git::worktree::names_origin_work(
+        pearl_git::submodule::names_origin_work(
             &repos,
             "run `./release_one.sh sub 0.1.5` from the parent"
         ),
@@ -1094,22 +1094,22 @@ fn given_a_release_script_at_the_root_when_a_task_names_it_with_submodules_then_
         "the release script at the origin root was not recognised"
     );
     assert_eq!(
-        pearl_git::worktree::names_origin_work(&repos, "edit crates_versions.py, then sub"),
+        pearl_git::submodule::names_origin_work(&repos, "edit crates_versions.py, then sub"),
         Some("crates_versions.py".to_string()),
         "a file at the origin root was not recognised"
     );
     assert_eq!(
-        pearl_git::worktree::names_origin_work(&repos, "recreate crates/ for sub"),
+        pearl_git::submodule::names_origin_work(&repos, "recreate crates/ for sub"),
         Some("crates/".to_string()),
         "a directory written as a path at the origin root was not recognised"
     );
     assert_eq!(
-        pearl_git::worktree::names_origin_work(&repos, "fix libs/sub/src/lib.rs"),
+        pearl_git::submodule::names_origin_work(&repos, "fix libs/sub/src/lib.rs"),
         None,
         "a path inside the submodule was taken as origin work"
     );
     assert_eq!(
-        pearl_git::worktree::names_origin_work(&repos, "fix sub"),
+        pearl_git::submodule::names_origin_work(&repos, "fix sub"),
         None,
         "a bare submodule name was taken as origin work"
     );
@@ -1124,12 +1124,12 @@ fn given_a_sentence_with_no_spaces_when_a_submodule_is_named_then_it_is_found() 
         ("parser-core".to_string(), root.join("vendored/parser-core")),
     ];
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "是不是parser-core/parser的bug"),
+        pearl_git::submodule::named_submodules(&repos, "是不是parser-core/parser的bug"),
         vec![1, 2],
         "a submodule named between CJK characters was not found"
     );
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "是不是parser-core的bug"),
+        pearl_git::submodule::named_submodules(&repos, "是不是parser-core的bug"),
         vec![2],
         "a shorter name must not match inside a longer one without spaces"
     );
@@ -1358,7 +1358,7 @@ fn given_nested_submodules_when_repositories_are_listed_then_every_level_is_foun
         &["submodule", "update", "--init", "--recursive"],
     );
 
-    let repos = pearl_git::worktree::repositories(sup.path());
+    let repos = pearl_git::submodule::repositories(sup.path());
     let names: Vec<&str> = repos.iter().map(|(name, _)| name.as_str()).collect();
     assert!(names.contains(&"outer"), "outer missing: {names:?}");
     assert!(names.contains(&"inner"), "nested inner missing: {names:?}");
@@ -1398,7 +1398,7 @@ fn given_an_out_of_tree_submodule_when_discovered_then_it_is_found_and_named() {
     git(&sup, &["add", ".gitmodules"]);
     git(&sup, &["commit", "-qm", "reference outside submodule"]);
 
-    let repos = pearl_git::worktree::repositories(&sup);
+    let repos = pearl_git::submodule::repositories(&sup);
     assert_eq!(
         repos.len(),
         2,
@@ -1409,23 +1409,23 @@ fn given_an_out_of_tree_submodule_when_discovered_then_it_is_found_and_named() {
     assert_eq!(path, &std::fs::canonicalize(&outside).unwrap());
 
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "fix ../vendor/tks/lib.rs"),
+        pearl_git::submodule::named_submodules(&repos, "fix ../vendor/tks/lib.rs"),
         vec![1],
         "a relative outside path did not name the submodule"
     );
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, "touch vendor/tks"),
+        pearl_git::submodule::named_submodules(&repos, "touch vendor/tks"),
         vec![1],
         "an interior suffix of an outside path did not name the submodule"
     );
     let absolute = outside.to_string_lossy();
     assert_eq!(
-        pearl_git::worktree::named_submodules(&repos, &format!("edit {absolute}/lib.rs")),
+        pearl_git::submodule::named_submodules(&repos, &format!("edit {absolute}/lib.rs")),
         vec![1],
         "an absolute outside path did not name the submodule"
     );
     assert!(
-        pearl_git::worktree::named_submodules(&repos, "touch vendor/other").is_empty(),
+        pearl_git::submodule::named_submodules(&repos, "touch vendor/other").is_empty(),
         "an unrelated path named the submodule"
     );
 }

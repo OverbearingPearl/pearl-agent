@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::entry::{Coverage, Entry, Role};
+use crate::entry::{Entry, Role};
 use crate::reader::{Lines, Skim};
 use crate::store::Result;
 
@@ -36,7 +36,6 @@ pub(crate) struct LineMeta {
     pub(crate) line: usize,
     pub(crate) seq: u64,
     pub(crate) role: Role,
-    pub(crate) covers: Option<Coverage>,
     pub(crate) topic: Option<String>,
     pub(crate) task: Option<String>,
     pub(crate) offset: u64,
@@ -55,13 +54,9 @@ pub(crate) struct ReadSite {
     pub(crate) at: usize,
     pub(crate) line: usize,
     pub(crate) seq: u64,
-    pub(crate) role: Role,
     pub(crate) offset: u64,
     pub(crate) end: u64,
     pub(crate) decoded: Option<Arc<Entry>>,
-    /// Kept only through an explicit allowed set, from another line's talk.
-    /// This line's fold coverage must not stand in for it.
-    pub(crate) cross_line: bool,
 }
 
 /// What one pass over a log leaves behind: every record's place and who spoke
@@ -287,7 +282,6 @@ pub(crate) fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<(
                         line: n,
                         seq: skimp.seq,
                         role: skimp.role,
-                        covers: skimp.covers,
                         topic: skimp.topic.map(|t| t.into_owned()),
                         task: skimp.task.map(|t| t.into_owned()),
                         offset: pos,

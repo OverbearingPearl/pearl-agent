@@ -14,7 +14,7 @@
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use crate::worktree::{CommitOutcome, commit_paths, discover, is_checkout, repositories};
+use crate::worktree::{CommitOutcome, commit_paths, discover, is_checkout};
 
 /// The comment Pearl puts above lines it adds to a `.gitignore`.
 const MARKER: &str = "# Pearl runtime state and scratch output";
@@ -194,7 +194,7 @@ pub fn missing(root: &Path) -> Vec<Missing> {
     // `repositories` already walks nested `.gitmodules` depth-first and keeps
     // each canonical directory once. Filtering to real checkouts here replaces
     // both the second walk and one git discovery process per repository.
-    let mut repos = repositories(&root);
+    let mut repos = crate::submodule::repositories(&root);
     if let Some(first) = repos.first_mut() {
         first.0 = name;
     }

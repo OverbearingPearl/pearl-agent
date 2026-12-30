@@ -242,9 +242,8 @@ impl Store {
     }
 
     /// One record by its sequence number, or `None` when this log has no
-    /// such entry. A fold line carries the number of the output it stands in
-    /// for, and `read {"seq": N}` resolves it here; the lookup does not walk
-    /// the tree and does not consult any scope (ADR 79).
+    /// such entry. The lookup does not walk the tree and does not consult any
+    /// scope (ADR 79).
     pub fn entry(&self, seq: u64) -> Result<Option<Entry>> {
         if !self.path.exists() {
             return Ok(None);
@@ -294,7 +293,7 @@ impl Store {
     /// answers with everything: the surface restores from it, and the file is
     /// the record either way.
     pub fn read_for_view(&self) -> Result<Vec<Entry>> {
-        Self::read_some(&self.path, crate::fold::NOT_MESSAGES)
+        Self::read_some(&self.path, crate::view::NOT_MESSAGES)
     }
 
     /// How many records the log holds, without holding them.

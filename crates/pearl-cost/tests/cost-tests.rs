@@ -128,30 +128,14 @@ fn given_a_round_nobody_could_name_when_it_is_billed_then_it_is_only_its_cost() 
 }
 
 #[rstest]
-fn given_a_retry_that_left_rounds_out_when_the_ledger_is_read_then_it_says_how_many() {
+fn given_a_cost_with_rounds_out_and_images_when_the_ledger_is_read_then_it_states_only_what_happened()
+ {
     let mut cost = Cost::round(900, 30, 1200);
-    cost.window_full = 1;
-    cost.left_out = 5;
-    assert_eq!(
-        cost.ledger().as_deref(),
-        Some("0% cached⋮ the window was full once, 5 rounds left out")
-    );
-
-    let mut one = Cost::round(900, 30, 1200);
-    one.window_full = 2;
-    one.left_out = 1;
-    assert_eq!(
-        one.ledger().as_deref(),
-        Some("0% cached⋮ the window was full 2 times, 1 round left out")
-    );
-
-    let mut folded = Cost::round(900, 30, 1200);
-    folded.folded = 2;
-    folded.window_full = 1;
-    assert_eq!(
-        folded.ledger().as_deref(),
-        Some("0% cached⋮ folded 2 times⋮ the window was full once")
-    );
+    cost.cached = 450;
+    cost.images = 2;
+    assert_eq!(cost.ledger().as_deref(), Some("50% cached⋮ 2 images"));
+    let plain = Cost::round(900, 30, 1200);
+    assert_eq!(plain.ledger().as_deref(), Some("0% cached"));
 }
 
 #[rstest]

@@ -34,7 +34,7 @@ impl Store {
     /// Append a message that carried pictures. A picture a human attaches to
     /// a row is evidence for the conversation, not just a mark on the screen:
     /// the reference goes into the log so the next request can carry the
-    /// pixels and a fold still takes away only words.
+    /// pixels and compression still takes away only words.
     pub fn append_with_images(
         &mut self,
         role: crate::entry::Role,
@@ -72,16 +72,6 @@ impl Store {
         images: Vec<pearl_image::ImageRef>,
     ) -> Result<u64> {
         self.write(Entry::answered(0, call, content).with_images(images))
-    }
-
-    /// Append the summary of a folded range, recording the range it covers so
-    /// a resumed run can show the view without paying for it again.
-    pub fn append_fold(
-        &mut self,
-        content: impl Into<String>,
-        covers: crate::entry::Coverage,
-    ) -> Result<u64> {
-        self.write(Entry::fold(0, content, covers))
     }
 
     /// Append the mark that a conversation begins here.

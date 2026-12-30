@@ -3,9 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Who spoke, or what happened. The log records messages and tool events alike;
-/// folding projects over them without rewriting them. `Fold` is a derived
-/// record: a summary written later in the log that stands in for a range of
-/// earlier entries, which stay where they are.
+/// a projection over them never rewrites them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
@@ -13,16 +11,17 @@ pub enum Role {
     User,
     /// A note the harness wrote into the conversation, such as another line's
     /// writes in the workspace. The model reads it on the wire like a user
-    /// turn, but it is not the human's word: a fold may take it, and it is
-    /// not spared the way `User` is.
+    /// turn, but it is not the human's word.
     Note,
     Assistant,
     /// What the model worked out before answering. Kept for the human and
     /// for the record; it is not a message, so it is never replayed as input.
     Reasoning,
     Tool,
-    /// A summary standing in for a range of earlier entries: one fold.
-    Fold,
+    /// A settled row's handover, standing in for the rounds it replaced when
+    /// a later row reads the line.
+    #[serde(rename = "handover", alias = "fold")]
+    Handover,
     /// A run of the program began. The view starts after the last one, so a
     /// launch carries the conversation it started rather than the runs before
     /// it: the log keeps those as the file's record, the request does not.
@@ -41,16 +40,8 @@ pub enum Role {
     Usage,
 }
 
-/// The stretch of the log a fold entry stands in for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Coverage {
-    pub first: u64,
-    pub last: u64,
-}
-
 /// One record. `seq` is monotonic so a resumed run keeps its order; the
-/// log is append-only and a record is never edited in place. `covers` is set
-/// only on a fold entry, and names the range it replaces in the view.
+/// log is append-only and a record is never edited in place.
 ///
 /// `calls` and `call` are what make a replayed log a valid request. An
 /// assistant message that asks for tools records the calls it asked for, and a
@@ -67,8 +58,6 @@ pub struct Entry {
     /// line in a JSONL log, not a second store of bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<pearl_image::ImageRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub covers: Option<Coverage>,
     /// The tool calls an assistant message asked for, as JSON on the wire.
     /// Stored as text because the log records the conversation, not the
     /// provider's types.
@@ -110,23 +99,6 @@ impl Entry {
             role,
             content: content.into(),
             images: Vec::new(),
-            covers: None,
-            calls: None,
-            call: None,
-            topic: None,
-            task: None,
-            at: None,
-        }
-    }
-
-    /// A fold entry: the summary of a range, written at `seq`.
-    pub fn fold(seq: u64, content: impl Into<String>, covers: Coverage) -> Self {
-        Self {
-            seq,
-            role: Role::Fold,
-            content: content.into(),
-            images: Vec::new(),
-            covers: Some(covers),
             calls: None,
             call: None,
             topic: None,
@@ -142,7 +114,6 @@ impl Entry {
             role: Role::Assistant,
             content: content.into(),
             images: Vec::new(),
-            covers: None,
             calls: Some(calls.into()),
             call: None,
             topic: None,
@@ -158,7 +129,6 @@ impl Entry {
             role: Role::Tool,
             content: content.into(),
             images: Vec::new(),
-            covers: None,
             calls: None,
             call: Some(call.into()),
             topic: None,
@@ -167,18 +137,10 @@ impl Entry {
         }
     }
 
-    /// The first sequence number this entry accounts for: its own, unless it
-    /// is a summary of earlier work, in which case the range it covers.
-    pub fn accounts_from(&self) -> u64 {
-        self.covers.map_or(self.seq, |c| c.first)
-    }
-
     /// Everything this record puts on the wire, as far as a token count is
     /// concerned: its text, and the calls it asked for.
     /// A message that asks for six tools carries six arguments, and the
-    /// endpoint bills for every character of them. On a night of shell work the
-    /// calls outweighed the prose five to one, so a count of the prose alone
-    /// left most of the prompt out of the decision to fold.
+    /// endpoint bills for every character of them.
     pub fn weighed(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.content.as_str()).chain(self.calls.as_deref())
     }
@@ -192,7 +154,7 @@ impl Entry {
     }
 
     /// The pictures' conservative token estimate. Never a bill: the endpoint
-    /// reports the invoice. It exists so a request full of pictures folds
+    /// reports the invoice. It exists so a request full of pictures compresses
     /// before it reaches the window, not after.
     pub fn image_tokens(&self) -> u32 {
         self.images

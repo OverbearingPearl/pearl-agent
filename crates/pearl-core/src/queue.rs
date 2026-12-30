@@ -1,9 +1,9 @@
 //! queue --- the persistent, editable flat list of work, and its state machine.
 //!
-//! The queue is the product. It lives outside the model's context so fold
-//! cannot drop a task the human asked for. The list is flat: every row stands
-//! in one order, belongs to one fixed work line (a git worktree, branch and
-//! base commit), and the human edits that list directly.
+//! The queue is the product. It lives outside the model's context so
+//! compression cannot drop a task the human asked for. The list is flat:
+//! every row stands in one order, belongs to one fixed work line (a git
+//! worktree, branch and base commit), and the human edits that list directly.
 //!
 //! `Queue` is a handle, cheap to clone: the surface edits one clone while the
 //! runner drains another, and both see one list. Every method locks for the
@@ -73,11 +73,11 @@ fn dispatch_continuation_key(group: NodeId) -> String {
     format!("dispatch:{group}")
 }
 
-/// The user-facing title of an automatic continuation. Its job is to tell the
-/// model what just finished, which lines ran, and how a further round is asked
-/// for, without changing the static ground prefix every request shares. Naming
-/// the lines matters: the continuation is the only place the model learns which
-/// lines took part, and a further round fans out again only when it names them.
+/// The user-facing title of a dispatch continuation. Its job is to tell the
+/// model what just finished, which lines ran, and the boundary it must respect,
+/// without changing the static ground prefix every request shares. Naming the
+/// lines matters: the continuation is the only place the model learns which
+/// lines took part.
 fn continuation_title(base: &str, lines: &[String]) -> String {
     const ROOM: usize = 140;
     let base = crate::one_line(base);
@@ -92,7 +92,7 @@ fn continuation_title(base: &str, lines: &[String]) -> String {
     // line that dispatched and a write into another line's checkout is refused
     // there. Left to a base title that names another repository, a row spent
     // rounds on refusals; the continuation says what it may do instead.
-    const ASK: &str = "Review their results and carry the task forward on this line: read the dispatched rows and commit the pointers here, do not write inside another line's checkout, and answer with what is now true and what still remains; a row that reaches its round limit is continued on this line by the runner.";
+    const ASK: &str = "Review their results and carry the task forward on this line: read the dispatched rows and commit the pointers here, do not write inside another line's checkout, and answer with what is now true and what still remains.";
     if head.is_empty() {
         format!("Continue after {ran} settled. {ASK}")
     } else {
@@ -115,7 +115,8 @@ use thiserror::Error;
 
 use crate::event::Event;
 use crate::id::NodeId;
-use crate::node::{Frame, Line, Node, NodeState, Position, Request, Steering};
+use crate::line::Line;
+use crate::node::{Frame, Node, NodeState, Position, Request, Steering};
 use crate::verb::Verb;
 
 /// An illegal transition or a reference to a node that is not there.
@@ -1173,8 +1174,8 @@ impl Queue {
             )
         };
         // A child whose origin is the line it lands on never left that line:
-        // it carries no dispatch batch and cannot wake a ping-pong round. It
-        // keeps `split_from` so the text still never fans out a second time.
+        // it carries no dispatch batch and cannot start another dispatch
+        // round. It keeps `split_from` so the text still never fans out again.
         let same_line = origin == Some(line);
         // Structural idempotency: a retried fan-out that already placed this
         // same work on this line returns the existing child instead of a
@@ -1631,10 +1632,10 @@ impl Queue {
             })
     }
 
-    /// Open the row after a row, on the same line. The new row is a fresh
-    /// work item: its dispatch lineage starts empty, so a genuinely new next
-    /// move may route to a line an earlier round used. The runner's structural
-    /// duplicate guard keeps the same title from being opened again.
+    /// Open a row after a row, on the same line. The new row is fresh work --
+    /// a resolve, commit hand-off or retry -- and carries no dispatch lineage
+    /// of its own. The runner's structural duplicate guard keeps the same title
+    /// from being opened again.
     pub fn continue_after(
         &self,
         row: NodeId,
@@ -1658,10 +1659,8 @@ impl Queue {
             .place(request, Position::AfterRow(row), Landing::Free)?;
         if let Some(node) = self.tree().list_mut(id) {
             node.opened_after = Some(row);
-            // The `next` move of a continuation or a hard-limit row stays in
-            // the same dispatch chain; counting the round here is bookkeeping
-            // for the surface. The row itself is fresh work, so it carries no
-            // lineage and no batch token.
+            // Keep the surface's dispatch-depth bookkeeping with the row, but
+            // the row is fresh work and carries no lineage and no batch token.
             node.dispatch_round = round;
             node.dispatch_lineage.clear();
         }
@@ -1937,19 +1936,6 @@ impl Queue {
         }
     }
 
-    pub fn folded(&self, id: NodeId) {
-        if let Some(node) = self.tree().list_mut_ephemeral(id) {
-            node.cost.folded = node.cost.folded.saturating_add(1);
-        }
-    }
-
-    pub fn window_full(&self, id: NodeId, rounds: usize) {
-        if let Some(node) = self.tree().list_mut_ephemeral(id) {
-            node.cost.window_full = node.cost.window_full.saturating_add(1);
-            node.cost.left_out = node.cost.left_out.saturating_add(rounds as u32);
-        }
-    }
-
     pub fn steer(&self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.tree().steer(id, text)
     }
@@ -2127,10 +2113,8 @@ impl Queue {
             .unwrap_or_default()
     }
 
-    /// The row queued after `id` on its line, when `id` opened one: a
-    /// continuation cut off by its round ceiling (ADR 207), a retry row, or a
-    /// resolve row for conflicts it left behind. A row being continued still
-    /// has work in flight, so what it left in the tree is not committed yet.
+    /// The row queued after `id` on its line, when `id` opened one: a retry
+    /// row, a commit hand-off, or a resolve row for conflicts it left behind.
     pub fn continuation_of(&self, id: NodeId) -> Option<NodeId> {
         let tree = self.tree();
         tree.nodes

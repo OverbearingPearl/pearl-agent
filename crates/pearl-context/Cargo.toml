@@ -1,6 +1,6 @@
 [package]
 name = "pearl-context"
-description = "Context compression and prefix-cache policy, independent of the log and the loop."
+description = "Model context windows, the fixed compression budget, token estimation and the cache-fall watch."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

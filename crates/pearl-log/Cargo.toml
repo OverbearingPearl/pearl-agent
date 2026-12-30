@@ -1,6 +1,6 @@
 [package]
 name = "pearl-log"
-description = "The log and fold-as-projection: history that resumes."
+description = "The append-only JSONL log with handover projection: history that resumes."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

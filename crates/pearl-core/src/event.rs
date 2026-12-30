@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::id::NodeId;
 use crate::node::NodeState;
 
-/// An event flows up from the queue to the flow surface. The human reads these
+/// An event flows up from the queue to the surface. The human reads these
 /// as status badges; they are awareness, not a second conversation to tend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]

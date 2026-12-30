@@ -9,6 +9,7 @@
 pub mod ignore;
 mod paths;
 pub mod place;
+pub mod submodule;
 pub mod testkit;
 pub mod worktree;
 

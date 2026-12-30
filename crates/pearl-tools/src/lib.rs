@@ -36,8 +36,8 @@ pub const READ_LINES: usize = 1000;
 /// against it.
 const LINE_CHARS: usize = 2000;
 /// Characters one answer may hold, whether it reads one file, several files,
-/// or a log entry. Kept below the wire limit in `pearl-context` so the tool's
-/// own paging cut lands before the runner's middle truncation does.
+/// or a log entry. Kept below the runner's wire bound so the tool's own
+/// paging cut lands before the runner's middle truncation does.
 const READ_CHARS: usize = 7_500;
 
 /// Room kept aside in a multi-file answer for the line that names the files
@@ -164,8 +164,8 @@ fn clip_line(line: &str) -> String {
 }
 
 /// Render one log entry as numbered lines, paged by the same offset, limit
-/// and output budget as a file read. A folded result points at its entry with
-/// `[seq N]`; this is the other end of that pointer (ADR 79).
+/// and output budget as a file read. A `read` by entry number reaches a log
+/// entry even when the live request no longer carries it (ADR 79).
 pub fn log_entry_lines(
     seq: u64,
     content: &str,

@@ -1,18 +1,14 @@
 //! gauge --- what the window is holding, where the human can see it.
 //!
-//! A fold that happens silently is indistinguishable from a model that forgot.
-//! The runner reports what a request cost and when history folded; the surface
-//! reads the same handle, so the fill of the window is on the screen while the
-//! work runs rather than in a log afterwards.
+//! The runner reports what a request cost; the surface reads the same handle,
+//! so the fill of the window is on the screen while the work runs rather than
+//! in a log afterwards.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::MutexGuard;
-
-const FIELD_SEP: &str = "\u{22ee} ";
 
 use pearl_runtime::Shared;
 
-use pearl_core::NodeId;
 use pearl_cost::{Bill, Cost};
 
 #[derive(Debug)]
@@ -21,98 +17,78 @@ struct Reading {
     /// How many of the latest request's prompt tokens the provider served
     /// from cache, or `None` until a request reported its cache share.
     last_cached: Option<u32>,
-    /// Folds, counted against the line whose history was folded. One count
-    /// for the whole directory said "something folded" about a row the human
-    /// was looking at and never folded, and said nothing about which line
-    /// gave its history up.
-    folds: HashMap<NodeId, u32>,
     /// What the whole log has been billed, seeded bills included: the
     /// dashboard draws a lifetime curve, the status line names this launch.
     cost: Cost,
-    /// What this launch alone has billed. A launch that has spent nothing
-    /// says so, even when the log holds a night of bills: the same row
-    /// shows the launch's token and cache readings, and a total that counted
-    /// yesterday beside them read as this session's spend.
+    /// What this launch alone has billed.
     launched: Cost,
-    /// Cumulative, because a per-request rate jumps with every round and the
-    /// figure worth watching is what the log has saved so far.
+    /// Cumulative, because a per-request rate jumps with every round.
     prompt_total: u64,
     cache_hit: u64,
-    /// The bills this launch has seen, stamped with when the endpoint
-    /// answered and which house charged them. A spend that names an interval
-    /// needs the time of the work, not the time someone looked at the screen;
-    /// a price needs the house that billed, not the row selected at draw time.
+    /// The bills this launch has seen.
     bills: Vec<Charge>,
     /// Whether a seeding read is still walking the log beside the surface.
-    /// While true the meter is not yet the whole ledger, so the surface keeps
-    /// one wake alive to paint the bills when they land instead of parking on
-    /// an empty spend row.
     seed_pending: bool,
-    /// The most of the window the last minute saw filled. `prompt_tokens`
-    /// stays the latest reply's own count; the row shows the peak so a fold
-    /// or a shorter round does not wipe the climb out of sight before an eye
-    /// reads it.
-    fill_peak: Peak,
-    /// The worst cache share the last minute saw.
-    cache_peak: Peak,
-    /// The endpoint's slowest first-token wait inside the last minute.
-    ttft_peak: Peak,
-    /// The endpoint's slowest decode rate inside the last minute.
-    decode_peak: Peak,
+    /// How full the window got inside the last minute: the maximum, because
+    /// the risk is crossing the compression line, not the latest short reply.
+    fill_peak: Sticky,
+    /// Cache share: the average is the steady reading, while the minimum is
+    /// kept for the alert so one cold round is not averaged out of existence.
+    cache_average: Sticky,
+    cache_worst: Sticky,
+    /// First-token wait: the average is what responsiveness feels like, while
+    /// the maximum is the alert threshold.
+    ttft_average: Sticky,
+    ttft_worst: Sticky,
+    /// Decode rate: the average is the typical throughput, while the minimum
+    /// is the alert threshold.
+    decode_average: Sticky,
+    decode_worst: Sticky,
 }
 
-/// How long a reading's peak is held: the sliding minute the status row
-/// reads. It slides with every sample rather than pausing between clock
-/// ticks, and a minute that saw no sample keeps the last reading instead of
-/// blanking it -- an idle line is not a healthy endpoint.
+/// How long a sticky reading is held: the sliding minute the status row reads.
 const PEAK_WINDOW_MS: i64 = 60_000;
 
-/// One reading's worst value inside the last minute, or the last one it saw.
+/// Which sample of a minute a reading displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Aggregate {
+    Max,
+    Min,
+    Average,
+}
+
+/// One reading held over a sliding minute.
 ///
-/// A status reading that follows the latest reply alone flickers with every
-/// round and with whichever line answered first; an average hides a fivefold
-/// slowdown until an hour has passed. What a person can act on is the worst
-/// the last minute held, held a minute past the last sample so a quiet spell
-/// keeps the last word.
-#[derive(Debug, Default, Clone)]
-struct Peak {
-    /// Whether the worse value is the larger one: a fuller window or a longer
-    /// first-token wait. A cache share and a decode rate are worse lower.
-    high_is_worse: bool,
-    /// Samples inside the window, oldest first.
+/// The aggregate is chosen per metric: a capacity risk takes the maximum, a
+/// worst-case health signal can take the minimum, and a steady rate takes the
+/// average. A minute that saw no sample keeps the last reading instead of
+/// blanking the row.
+#[derive(Debug)]
+struct Sticky {
+    aggregate: Aggregate,
     samples: VecDeque<(i64, u32)>,
-    /// The last reading a look returned, for the minute after the last sample
-    /// left the window.
     held: Option<u32>,
 }
 
-impl Peak {
-    /// A reading whose worse value is the larger one.
-    fn high() -> Self {
+impl Sticky {
+    fn new(aggregate: Aggregate) -> Self {
         Self {
-            high_is_worse: true,
-            ..Self::default()
+            aggregate,
+            samples: VecDeque::new(),
+            held: None,
         }
     }
 
-    /// A reading whose worse value is the smaller one.
-    fn low() -> Self {
-        Self::default()
-    }
-
-    /// Record one sample at `at`, letting go of what left the window.
     fn record(&mut self, at: i64, value: u32) {
         self.samples.push_back((at, value));
         self.prune(at);
-        self.held = self.worst();
+        self.held = self.value();
     }
 
-    /// The reading at `now`: the worst sample of the last minute, or the last
-    /// reading when the minute held none.
     fn read(&mut self, now: i64) -> Option<u32> {
         self.prune(now);
-        if let Some(worst) = self.worst() {
-            self.held = Some(worst);
+        if let Some(value) = self.value() {
+            self.held = Some(value);
         }
         self.held
     }
@@ -124,22 +100,31 @@ impl Peak {
         }
     }
 
-    fn worst(&self) -> Option<u32> {
-        let mut values = self.samples.iter().map(|(_, value)| *value);
-        let first = values.next()?;
-        Some(values.fold(first, |worst, value| {
-            if self.high_is_worse {
-                worst.max(value)
-            } else {
-                worst.min(value)
+    fn value(&self) -> Option<u32> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        let values = self.samples.iter().map(|(_, value)| u64::from(*value));
+        let out = match self.aggregate {
+            Aggregate::Max => values.max().unwrap_or(0),
+            Aggregate::Min => values.min().unwrap_or(0),
+            Aggregate::Average => {
+                let (sum, count) = values.fold((0u64, 0u64), |(sum, count), value| {
+                    (sum.saturating_add(value), count + 1)
+                });
+                if count == 0 {
+                    0
+                } else {
+                    (sum + count / 2) / count
+                }
             }
-        }))
+        };
+        Some(out.min(u64::from(u32::MAX)) as u32)
     }
 }
 
-/// The endpoint's worst readings inside the last minute, as the status row
-/// shows them: the slowest wait for the first token, and the slowest decode
-/// rate when the round that waited also streamed.
+/// The endpoint's worst readings inside the last minute, as older callers
+/// read them: the slowest first-token wait and the lowest decode rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointPeak {
     /// The slowest first-token wait of the last minute, in milliseconds.
@@ -149,22 +134,42 @@ pub struct EndpointPeak {
     pub decode_per_s: Option<u32>,
 }
 
+/// What the status row shows for the endpoint over the last minute: the
+/// average a person feels and the worst case that triggers an alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointWindow {
+    pub ttft_avg_ms: u32,
+    pub ttft_worst_ms: u32,
+    pub decode_avg_per_s: Option<u32>,
+    pub decode_worst_per_s: Option<u32>,
+}
+
+/// The cache readings over the last minute: the steady average the row shows
+/// and the worst share that still raises an alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheWindow {
+    pub average: u32,
+    pub worst: u32,
+}
+
 impl Default for Reading {
     fn default() -> Self {
         Self {
             prompt_tokens: 0,
             last_cached: None,
-            folds: HashMap::new(),
             cost: Cost::default(),
             launched: Cost::default(),
             prompt_total: 0,
             cache_hit: 0,
             bills: Vec::new(),
             seed_pending: false,
-            fill_peak: Peak::high(),
-            cache_peak: Peak::low(),
-            ttft_peak: Peak::high(),
-            decode_peak: Peak::low(),
+            fill_peak: Sticky::new(Aggregate::Max),
+            cache_average: Sticky::new(Aggregate::Average),
+            cache_worst: Sticky::new(Aggregate::Min),
+            ttft_average: Sticky::new(Aggregate::Average),
+            ttft_worst: Sticky::new(Aggregate::Max),
+            decode_average: Sticky::new(Aggregate::Average),
+            decode_worst: Sticky::new(Aggregate::Min),
         }
     }
 }
@@ -228,7 +233,8 @@ impl Gauge {
         if prompt_tokens > 0 {
             let share =
                 (u64::from(cached.min(prompt_tokens)) * 100 / u64::from(prompt_tokens)) as u32;
-            r.cache_peak.record(at, share);
+            r.cache_average.record(at, share);
+            r.cache_worst.record(at, share);
         }
     }
 
@@ -277,30 +283,68 @@ impl Gauge {
     }
 
     /// The worst cache share the last minute saw, or `None` before a request
-    /// has reported its cache share.
+    /// has reported its cache share. Kept for the alert; the row shows
+    /// [`Gauge::cache_window`]'s average.
     pub fn peak_cache_rate(&self) -> Option<u32> {
         self.peak_cache_rate_at(now_millis())
     }
 
-    /// The same peak at `now`.
+    /// The same worst share at `now`.
     pub fn peak_cache_rate_at(&self, now: i64) -> Option<u32> {
-        self.reading().cache_peak.read(now)
+        self.reading().cache_worst.read(now)
+    }
+
+    /// The cache average the status row shows and the worst share that raises
+    /// its alert, over the sliding minute.
+    pub fn cache_window(&self) -> Option<CacheWindow> {
+        self.cache_window_at(now_millis())
+    }
+
+    /// The same cache readings at `now`.
+    pub fn cache_window_at(&self, now: i64) -> Option<CacheWindow> {
+        let mut r = self.reading();
+        let average = r.cache_average.read(now)?;
+        let worst = r.cache_worst.read(now).unwrap_or(average);
+        Some(CacheWindow { average, worst })
     }
 
     /// The endpoint's worst readings inside the last minute, or `None` before
-    /// a reply reported its timing.
+    /// a reply reported its timing. Kept for callers that still want the
+    /// worst case; the row reads [`Gauge::endpoint_window`].
     pub fn endpoint_peak(&self) -> Option<EndpointPeak> {
         self.endpoint_peak_at(now_millis())
     }
 
-    /// The same reading at `now`.
+    /// The same worst-case reading at `now`.
     pub fn endpoint_peak_at(&self, now: i64) -> Option<EndpointPeak> {
         let mut r = self.reading();
-        let ttft_ms = r.ttft_peak.read(now)?;
-        let decode_per_s = r.decode_peak.read(now);
+        let ttft_ms = r.ttft_worst.read(now)?;
+        let decode_per_s = r.decode_worst.read(now);
         Some(EndpointPeak {
             ttft_ms,
             decode_per_s,
+        })
+    }
+
+    /// The endpoint window the status row shows: the average first-token wait
+    /// and decode rate a person feels, beside the worst values that trigger
+    /// the slow alerts.
+    pub fn endpoint_window(&self) -> Option<EndpointWindow> {
+        self.endpoint_window_at(now_millis())
+    }
+
+    /// The same endpoint window at `now`.
+    pub fn endpoint_window_at(&self, now: i64) -> Option<EndpointWindow> {
+        let mut r = self.reading();
+        let ttft_avg_ms = r.ttft_average.read(now)?;
+        let ttft_worst_ms = r.ttft_worst.read(now).unwrap_or(ttft_avg_ms);
+        let decode_avg_per_s = r.decode_average.read(now);
+        let decode_worst_per_s = r.decode_worst.read(now);
+        Some(EndpointWindow {
+            ttft_avg_ms,
+            ttft_worst_ms,
+            decode_avg_per_s,
+            decode_worst_per_s,
         })
     }
 
@@ -399,14 +443,16 @@ impl Gauge {
         let rounds = u64::from(cost.rounds.max(1));
         if let Some(ttft) = cost.ttft_ms {
             let per_round = (ttft / rounds).min(u64::from(u32::MAX)) as u32;
-            r.ttft_peak.record(at, per_round);
+            r.ttft_average.record(at, per_round);
+            r.ttft_worst.record(at, per_round);
         }
         if let Some(decode) = cost.gen_ms
             && decode > 0
             && cost.down > 0
         {
             let rate = (u64::from(cost.down) * 1000 / decode).min(u64::from(u32::MAX)) as u32;
-            r.decode_peak.record(at, rate);
+            r.decode_average.record(at, rate);
+            r.decode_worst.record(at, rate);
         }
     }
 
@@ -515,22 +561,6 @@ impl Gauge {
         self.reading().cache_hit
     }
 
-    /// `id`'s own history folded once more.
-    pub fn folded(&self, id: NodeId) {
-        *self.reading().folds.entry(id).or_insert(0) += 1;
-    }
-
-    /// How often `id`'s own history has folded.
-    pub fn folds(&self, id: NodeId) -> u32 {
-        self.reading().folds.get(&id).copied().unwrap_or(0)
-    }
-
-    /// Forget a row's fold count when the row leaves the list, so the map does
-    /// not keep one entry for every row the launch ever showed.
-    pub fn forget(&self, id: NodeId) {
-        self.reading().folds.remove(&id);
-    }
-
     /// How full the window is, on its own. Thousands, because a token count to
     /// the unit is noise at this scale. This is the one reading `w` and `W`
     /// change, so a surface can put the keys beside it and nowhere else.
@@ -540,55 +570,9 @@ impl Gauge {
         format!("{}k/{}k", fill / 1000, window / 1000)
     }
 
-    /// The same climb, told with what the page is measured against: `22k/128k
-    /// ⅞` says how near the history is to context work, which is what a person
-    /// watching a night of work acts on, and it names both numbers behind it --
-    /// the window `w` and `W` change, and the fixed three-eighths share of it
-    /// the work point sits at.
-    ///
-    /// The share is spelled against the window rather than as a token count so
-    /// that the reading names a knob the human can see. A space between the two
-    /// figures keeps the share inside one reading; `⋮ ` is reserved for
-    /// another field. The share brings its own spaces, so it reads the same
-    /// whether a key hint follows it or not.
-    pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
-        let mut r = self.reading();
-        let fill = r.fill_peak.read(now_millis()).unwrap_or(0);
-        format!("{}k/{}k{}", fill / 1000, window / 1000, share(fold, window))
-    }
-
-    /// The work point as the fraction of the window it sits at (`¼`), so two
-    /// cards showing the same number cannot disagree about how to say it.
-    pub fn fold_share(&self, window: u32, fold: u32) -> String {
-        share(fold, window)
-    }
-
-    /// What follows the window: how often history has folded.
-    ///
-    /// The cache is not here. It used to be, as `cache 86%`, and it was the
-    /// same fact as the split on the money at the end of the same row --
-    /// `↑1.2k+7.4k` says what was new and what came back, in the two numbers
-    /// the bill was made of, where a rate was a third number the human had to
-    /// divide before it meant anything. One row, one spelling.
-    pub fn beside(&self, id: Option<NodeId>) -> Vec<String> {
-        let Some(id) = id else {
-            return Vec::new();
-        };
-        match self.folds(id) {
-            0 => Vec::new(),
-            n => vec![format!("folded {n}x")],
-        }
-    }
-
     /// The whole reading as one line, for the surfaces that have one line.
-    /// Fields are separated by `⋮ `, the same mark the surface uses on its
-    /// status and action rows.
-    pub fn describe(&self, window: u32, id: Option<NodeId>) -> String {
-        let mut line = self.fill(window);
-        for part in self.beside(id) {
-            line = format!("{line}{}{part}", FIELD_SEP);
-        }
-        line
+    pub fn describe(&self, window: u32) -> String {
+        self.fill(window)
     }
 }
 
@@ -603,46 +587,4 @@ fn now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
-}
-
-/// The share of a window the history folds at, spelled as the fraction a
-/// person types when there is one -- `⅜` for the fixed three eighths -- and as
-/// a percentage when there is not. A reading that said `38%` would name a
-/// number nobody set, and the fractions a night is run at are short enough
-/// to say whole.
-///
-/// A share wears its own space on either side: pressed against a window or a
-/// key hint, a fraction reads as part of that word, and every surface that
-/// shows a share wants it set off the same way.
-fn share(fold: u32, window: u32) -> String {
-    const GLYPHS: [(u32, u32, &str); 16] = [
-        (1, 2, "½"),
-        (1, 3, "⅓"),
-        (2, 3, "⅔"),
-        (1, 4, "¼"),
-        (3, 4, "¾"),
-        (1, 5, "⅕"),
-        (2, 5, "⅖"),
-        (3, 5, "⅗"),
-        (4, 5, "⅘"),
-        (1, 6, "⅙"),
-        (5, 6, "⅚"),
-        (1, 8, "⅛"),
-        (3, 8, "⅜"),
-        (5, 8, "⅝"),
-        (7, 8, "⅞"),
-        (1, 10, "⅒"),
-    ];
-    let window = window.max(1);
-    for (n, d, glyph) in GLYPHS {
-        if u64::from(fold) * u64::from(d) == u64::from(window) * u64::from(n) {
-            return format!(" {glyph} ");
-        }
-    }
-    let percent = f64::from(fold) * 100.0 / f64::from(window);
-    if (percent - percent.round()).abs() < 0.05 {
-        format!(" {}% ", percent.round() as u32)
-    } else {
-        format!(" {percent:.1}% ")
-    }
 }

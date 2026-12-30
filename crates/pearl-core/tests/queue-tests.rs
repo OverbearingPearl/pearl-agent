@@ -1526,8 +1526,6 @@ fn given_a_running_row_when_transient_fields_are_written_then_the_state_revision
     q.set_round_first(id, std::time::Duration::from_millis(200));
     q.set_worked(id, std::time::Duration::from_millis(1_500));
     q.charge(id, pearl_cost::Cost::round(900, 40, 300));
-    q.folded(id);
-    q.window_full(id, 2);
 
     assert_eq!(
         q.state_revision(),
@@ -1634,19 +1632,11 @@ fn given_a_running_row_when_a_visible_field_is_written_then_the_list_revision_mo
     );
     before = q.list_revision();
 
-    q.folded(id);
+    q.charge(id, pearl_cost::Cost::round(900, 40, 300));
     assert_ne!(
         q.list_revision(),
         before,
-        "a folded round changes the cost reading"
-    );
-    before = q.list_revision();
-
-    q.window_full(id, 2);
-    assert_ne!(
-        q.list_revision(),
-        before,
-        "a full window changes the cost reading"
+        "a billed round changes the cost reading"
     );
 }
 

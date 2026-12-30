@@ -1,5 +1,5 @@
 //! Stories for line-to-line dispatch and the default baseline's automatic
-//! continuation (ping-pong). A fan-out or a one-submodule move records the
+//! continuation. A fan-out or a one-submodule move records the
 //! dispatch batch it belongs to; when every member of a batch has settled, the
 //! origin line opens exactly one continuation, even when a member line still
 //! carries unrelated work. A submodule-originated batch never starts a round
@@ -115,8 +115,8 @@ fn given_a_settled_fan_out_when_coordinated_then_one_continuation_lands_on_the_d
         row.title
     );
     assert!(
-        row.title.contains("round limit"),
-        "the continuation did not tell the model how another round happens: {}",
+        !row.title.contains("round limit"),
+        "the continuation still promises the removed ceiling rule: {}",
         row.title
     );
     assert!(q.get(a).unwrap().dispatch_continued);
@@ -612,7 +612,7 @@ fn given_a_child_placed_on_the_parents_own_line_when_it_settles_then_it_starts_n
     settle(&q, child);
     assert!(
         q.coordinate_dispatches().is_empty(),
-        "a child on its own line's queue started a ping-pong round"
+        "a child on its own line's queue started a continuation"
     );
     let _ = default;
 }
@@ -733,8 +733,8 @@ fn given_a_continuation_when_its_title_is_read_then_it_names_the_line_s_boundary
         "the continuation did not say another line's checkout is read-only: {title}"
     );
     assert!(
-        title.contains("round limit"),
-        "the continuation did not say how another round happens: {title}"
+        !title.contains("round limit"),
+        "the continuation still promises the removed ceiling rule: {title}"
     );
 }
 

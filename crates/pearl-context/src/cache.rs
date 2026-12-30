@@ -25,8 +25,8 @@ impl CacheWatch {
     /// the endpoint served from its cache.
     ///
     /// Returns `Some(percent)` once per row when a cache that had held falls
-    /// off the cliff, and `None` otherwise. A first request, a request after a
-    /// fold, and a row that never held cache are not falls.
+    /// off the cliff, and `None` otherwise. A first request and a row that
+    /// never held cache are not falls.
     pub fn observe(&mut self, grew: bool, up: u32, cached: u32) -> Option<u8> {
         let pct = if up == 0 {
             100
@@ -43,21 +43,6 @@ impl CacheWatch {
         }
         self.told = true;
         Some(pct)
-    }
-
-    /// Forget the reading the last request left, because this row's next
-    /// request will not share a prefix with it.
-    ///
-    /// A fold of either kind moves the head of the conversation -- a stub in
-    /// the middle of it, a page in front of it -- and a cache is a promise
-    /// about prefixes, so the request that carries the folded shape is billed
-    /// whole by design (ADR 75, `docs/architecture.md`). That round is not a
-    /// fall: it had no cache to lose. It is the first reading of the new
-    /// shape, so it becomes the baseline the next round is compared against.
-    /// What a row has already been told stands -- the promise is one notice
-    /// per row, and a fold does not hand the row a second one to spend.
-    pub fn after_fold(&mut self) {
-        self.last = None;
     }
 
     /// Whether this row has already been told its cache fell.

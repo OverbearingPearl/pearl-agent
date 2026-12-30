@@ -1,6 +1,6 @@
 //! tokens --- how full the context is, measured rather than guessed.
 //!
-//! Two numbers decide when history is folded: the provider's billed
+//! Two numbers decide when history is compressed: the provider's billed
 //! `prompt_tokens`, which is exact but arrives after the fact, and a local
 //! estimate, which is available before the request goes out. The estimate is
 //! a character count with one correction that matters: CJK text costs about a

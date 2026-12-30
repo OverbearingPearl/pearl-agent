@@ -1,10 +1,8 @@
 //! Stories for the window being visible.
 //!
-//! A fold that happens silently is indistinguishable from a model that forgot.
-//! The human is owed the fill of the window and the fact that history folded,
-//! while they are looking at the queue rather than after they quit.
+//! The human is owed the fill of the window while they are looking at the
+//! queue rather than after they quit.
 
-use pearl_core::NodeId;
 use pearl_gauge::Gauge;
 use rstest::rstest;
 
@@ -17,53 +15,20 @@ fn given_a_shared_gauge_when_the_runner_reports_a_cost_then_the_surface_sees_it(
 }
 
 #[rstest]
-fn given_a_fold_when_it_is_recorded_then_the_count_rises() {
+fn given_a_gauge_and_a_window_when_it_is_described_then_it_reads_as_fill() {
     let gauge = Gauge::new();
-    let id = NodeId::new();
-    assert_eq!(gauge.folds(id), 0);
-    gauge.folded(id);
-    gauge.folded(id);
-    assert_eq!(gauge.folds(id), 2);
-}
-
-/// A fold is one line's own history written down, so it belongs to that line
-/// and to no other. A directory-wide count told the human the row under the
-/// cursor had folded when a different row had, and told them nothing about
-/// which row gave its history up.
-#[rstest]
-fn given_folds_on_two_rows_when_each_row_is_read_then_each_counts_its_own() {
-    let gauge = Gauge::new();
-    let (one, two) = (NodeId::new(), NodeId::new());
-    gauge.folded(one);
-    gauge.folded(two);
-    gauge.folded(two);
-    assert_eq!(gauge.folds(one), 1);
-    assert_eq!(gauge.folds(two), 2);
-    assert_eq!(gauge.beside(Some(one)), vec![String::from("folded 1x")]);
-    assert!(gauge.beside(Some(NodeId::new())).is_empty());
-}
-
-#[rstest]
-fn given_a_gauge_and_a_window_when_it_is_described_then_it_reads_as_fill_and_folds() {
-    let gauge = Gauge::new();
-    let id = NodeId::new();
     gauge.spent(48_000);
-    gauge.folded(id);
-    let line = gauge.describe(128_000, Some(id));
+    let line = gauge.describe(128_000);
     assert!(line.contains("48"), "{line}");
     assert!(line.contains("128"), "{line}");
-    assert!(line.contains("folded 1x"), "{line}");
+    assert!(!line.contains("folded"), "{line}");
 }
 
 #[rstest]
 fn given_no_cost_yet_when_it_is_described_then_it_says_nothing_is_measured() {
     let gauge = Gauge::new();
-    let line = gauge.describe(128_000, None);
+    let line = gauge.describe(128_000);
     assert!(line.contains("0k/128k"), "{line}");
-    assert!(
-        !line.contains("folded"),
-        "an empty gauge claimed a summary: {line}"
-    );
 }
 
 #[rstest]
@@ -168,15 +133,6 @@ fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
             ..pearl_cost::Cost::default()
         }
     );
-}
-
-#[rstest]
-fn given_a_fold_when_the_row_is_forgotten_then_the_count_is_gone() {
-    let gauge = Gauge::new();
-    let id = NodeId::new();
-    gauge.folded(id);
-    gauge.forget(id);
-    assert_eq!(gauge.folds(id), 0);
 }
 
 #[rstest]
@@ -337,9 +293,9 @@ fn given_a_seeded_log_when_nothing_is_charged_then_the_launch_total_is_empty() {
     );
 }
 
-/// The status row reads the worst of the last minute rather than the latest
-/// reply alone: a fold or a shorter round should not wipe the climb out of
-/// sight before an eye reads it, and a minute that saw no reply keeps the
+/// The status row reads the peak fill of the last minute rather than the latest
+/// reply alone: a compaction or a shorter round should not wipe the climb out
+/// of sight before an eye reads it, and a minute that saw no reply keeps the
 /// last reading instead of blanking the row.
 #[rstest]
 fn given_two_fills_inside_a_minute_when_the_peak_is_read_then_it_names_the_fuller() {
@@ -385,7 +341,7 @@ fn given_a_cold_round_inside_the_minute_when_the_cache_peak_is_read_then_it_hold
 }
 
 /// The endpoint's state as the row reads it: the slowest first-token wait and
-/// the slowest decode rate inside the minute, held after it.
+/// the lowest decode rate inside the minute, held after it.
 #[rstest]
 fn given_a_slow_reply_inside_the_minute_when_the_endpoint_peak_is_read_then_it_holds_the_slowest() {
     let gauge = Gauge::new();
@@ -438,4 +394,55 @@ fn given_a_reply_that_never_streamed_when_the_endpoint_peak_is_read_then_it_is_u
     let at = 2_000_000_000_000i64;
     gauge.charge_at(pearl_cost::Cost::round(1_000, 100, 500), at);
     assert_eq!(gauge.endpoint_peak_at(at), None);
+}
+
+/// The status row shows the steady average of a reading over the last minute
+/// and keeps the worst sample beside it for its alert.
+#[rstest]
+fn given_cache_samples_inside_a_minute_the_window_reports_the_average_and_the_worst() {
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    gauge.spent_with_cache_at(10_000, 9_000, at);
+    gauge.spent_with_cache_at(10_000, 5_000, at + 1_000);
+    gauge.spent_with_cache_at(10_000, 9_900, at + 2_000);
+    assert_eq!(
+        gauge.cache_window_at(at + 2_000),
+        Some(pearl_gauge::CacheWindow {
+            average: 80,
+            worst: 50,
+        })
+    );
+    assert_eq!(gauge.peak_cache_rate_at(at + 2_000), Some(50));
+}
+
+#[rstest]
+fn given_endpoint_samples_inside_a_minute_the_window_reports_averages_and_worst_cases() {
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    let reply = |ttft: u64, decode_ms: u64, down: u32| pearl_cost::Cost {
+        ttft_ms: Some(ttft),
+        gen_ms: Some(decode_ms),
+        down,
+        rounds: 1,
+        ..pearl_cost::Cost::default()
+    };
+    gauge.charge_at(reply(800, 2_000, 500), at);
+    gauge.charge_at(reply(5_200, 5_000, 750), at + 1_000);
+    gauge.charge_at(reply(700, 2_000, 540), at + 2_000);
+    assert_eq!(
+        gauge.endpoint_window_at(at + 2_000),
+        Some(pearl_gauge::EndpointWindow {
+            ttft_avg_ms: 2_233,
+            ttft_worst_ms: 5_200,
+            decode_avg_per_s: Some(223),
+            decode_worst_per_s: Some(150),
+        })
+    );
+    assert_eq!(
+        gauge.endpoint_peak_at(at + 2_000),
+        Some(pearl_gauge::EndpointPeak {
+            ttft_ms: 5_200,
+            decode_per_s: Some(150),
+        })
+    );
 }

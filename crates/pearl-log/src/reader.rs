@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::entry::{Coverage, Role};
+use crate::entry::Role;
 use crate::store::{Result, StoreError};
 
 /// Who spoke, and where it belongs, and nothing else. Deserializing this
@@ -22,14 +22,12 @@ pub(crate) struct Spoken {
     pub(crate) role: Role,
 }
 
-/// The same scan, with what a view needs to decide about a line: the range a
-/// summary covers, and who the record was spoken for.
+/// The same scan, with what a view needs to decide about a line: who the
+/// record was spoken for.
 #[derive(serde::Deserialize)]
 pub(crate) struct Skim<'a> {
     pub(crate) seq: u64,
     pub(crate) role: Role,
-    #[serde(default)]
-    pub(crate) covers: Option<Coverage>,
     #[serde(default, borrow)]
     pub(crate) topic: Option<std::borrow::Cow<'a, str>>,
     #[serde(default, borrow)]

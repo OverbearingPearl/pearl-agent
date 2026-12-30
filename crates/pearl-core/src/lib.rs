@@ -2,7 +2,8 @@
 //!
 //! A persistent, editable flat list of work the agent drives and the human
 //! shapes. Rows belong to fixed work lines; the queue lives outside the
-//! model's context, so a task the human asked for survives fold and resume.
+//! model's context, so a task the human asked for survives resume and context
+//! compression.
 //!
 //! The queue's vocabulary lives here too: nodes, verbs, settings, the ledger
 //! of tokens a round spent. A number a vendor publishes about money is not
@@ -51,6 +52,7 @@ pub fn mentions(haystack: &str, needle: &str, edge: impl Fn(char) -> bool) -> bo
 pub mod carry;
 pub mod event;
 pub mod id;
+pub mod line;
 pub mod node;
 pub mod paths;
 pub mod plan;
@@ -69,7 +71,8 @@ pub const FIELD_SEP: &str = "\u{22ee} ";
 
 pub use event::Event;
 pub use id::NodeId;
-pub use node::{Frame, Line, Node, NodeState, Position, Report, Request, Steering};
+pub use line::Line;
+pub use node::{Frame, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
 pub use queue::{
     ForkAt, Queue, QueueError, Resumed, RowsShown, ViewRows, WaitReason, canonical_work, same_repo,
