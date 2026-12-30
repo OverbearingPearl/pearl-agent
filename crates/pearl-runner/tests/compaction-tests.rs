@@ -4,7 +4,9 @@
 
 use pearl_core::{NodeState, Position, Queue, Request};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
+use pearl_provider::{
+    Completion, CompletionRequest, Function, Provider, ProviderError, Role, ToolCall,
+};
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use std::sync::Mutex;
@@ -29,6 +31,21 @@ impl HeavyProvider {
     }
 }
 
+/// Whether a request is one of the two compaction requests: the normal row
+/// appends `NORMAL_SUMMARY_SYSTEM` and the oneshot row appends its own prompt
+/// after the conversation it is summarizing.
+fn is_summary(request: &CompletionRequest) -> bool {
+    request.messages.last().is_some_and(|message| {
+        message.role == Role::User
+            && (message
+                .content
+                .contains("You are a context summarization assistant.")
+                || message
+                    .content
+                    .starts_with("Your context window is almost full"))
+    })
+}
+
 impl Provider for HeavyProvider {
     async fn stream(
         &self,
@@ -36,7 +53,7 @@ impl Provider for HeavyProvider {
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request.clone());
-        if request.tools.is_empty() {
+        if is_summary(&request) {
             self.summary_calls.fetch_add(1, Ordering::SeqCst);
             return Ok(Completion::text(SUMMARY, "mock"));
         }
@@ -116,24 +133,35 @@ async fn given_a_normal_row_over_the_threshold_when_it_asks_again_then_it_compac
     let provider = runner.provider();
     assert_eq!(provider.summary_calls.load(Ordering::SeqCst), 1);
     let asked = provider.asked.lock().unwrap();
-    assert!(asked.iter().any(|request| {
-        request.tools.is_empty()
-            && request
-                .messages
-                .iter()
-                .any(|message| message.content.contains("context summarization"))
-    }));
-    assert!(
-        asked
-            .iter()
-            .skip_while(|r| !r.tools.is_empty())
-            .any(|request| { request.tools.is_empty() })
+    let main = asked
+        .iter()
+        .find(|request| !is_summary(request))
+        .expect("the row never sent a normal request");
+    let summary = asked
+        .iter()
+        .find(|request| is_summary(request))
+        .expect("the row never sent a summary request");
+    assert_eq!(
+        summary.messages[0], main.messages[0],
+        "the summary request rewrote the system prompt and lost the cached prefix"
+    );
+    assert_eq!(
+        summary.tools, main.tools,
+        "the summary request dropped the tools and lost the cached prefix"
+    );
+    assert_eq!(
+        &summary.messages[1..main.messages.len()],
+        &main.messages[1..],
+        "the summary request is not a prefix of the conversation"
     );
     assert!(
         asked
             .iter()
-            .filter(|r| !r.tools.is_empty())
-            .any(|r| r.messages.iter().any(|m| m.content.contains(SUMMARY))),
+            .filter(|request| !is_summary(request))
+            .any(|request| request
+                .messages
+                .iter()
+                .any(|message| message.content.contains(SUMMARY))),
         "the summary never reached the next model request"
     );
 }
@@ -251,7 +279,27 @@ async fn given_a_oneshot_row_over_the_threshold_when_it_asks_again_then_it_compa
     let provider = runner.provider();
     assert_eq!(provider.summary_calls.load(Ordering::SeqCst), 1);
     let asked = provider.asked.lock().unwrap();
-    assert!(asked.iter().filter(|r| !r.tools.is_empty()).any(|request| {
+    let main = asked
+        .iter()
+        .find(|request| !is_summary(request))
+        .expect("the oneshot row never sent a normal request");
+    let summary = asked
+        .iter()
+        .find(|request| is_summary(request))
+        .expect("the oneshot row never sent a summary request");
+    assert_eq!(
+        summary.tools, main.tools,
+        "the oneshot summary dropped the bash tool and lost the cached prefix"
+    );
+    assert_eq!(
+        summary.messages[0], main.messages[0],
+        "the oneshot summary changed its system prompt"
+    );
+    assert_eq!(
+        summary.messages[1], main.messages[1],
+        "the oneshot summary changed its original task message"
+    );
+    assert!(asked.iter().filter(|r| !is_summary(r)).any(|request| {
         request.messages.iter().any(|message| {
             message.content.contains("[Context compaction]") && message.content.contains(SUMMARY)
         })

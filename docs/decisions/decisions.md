@@ -211,5 +211,6 @@
 | 0212 | [Name a continuation after its chain root and settle the cut row first](0212-name-a-continuation-after-its-chain-root-and-settle-the-cut-row-first.md) | Accepted. Amends [207](0207-why-the-ceiling-continues-a-row-and-an-answer-does-not.md), |
 | 0213 | [Remove flow modes and port FreeHand and mini-swe-agent verbatim](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md) | Accepted. Supersedes the aggressive/cautious split of |
 | 0214 | [Make context compression fixed and model-derived, and split line and submodule modules](0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md) | Accepted. Amends |
-| 0215 | [Keep every system prompt in one module, locked by golden tests and an ADR](0215-keep-every-system-prompt-in-one-module-locked-by-golden-tests-and-an-adr.md) | Accepted |
+| 0215 | [Keep every system prompt in one module, locked by golden tests and an ADR](0215-keep-every-system-prompt-in-one-module-locked-by-golden-tests-and-an-adr.md) | Accepted. Amends |
+| 0216 | [Keep request prefixes cache-stable and bound carried context](0216-keep-request-prefixes-cache-stable-and-bound-carried-context.md) | Accepted |
 

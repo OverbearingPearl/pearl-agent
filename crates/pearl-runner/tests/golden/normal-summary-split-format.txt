@@ -1,1 +1,1 @@
-Summarize the beginning of this user task so the retained later messages can be understood. Use headings: Original Request, Early Progress, Context Needed to Continue. Preserve exact paths, decisions, constraints and pending work. Do not infer later messages.
+The retained tail begins partway through the current task. Make sure the summary covers that task's beginning and early progress, not only the work before it. Preserve exact paths, decisions, constraints and pending work. Do not infer messages after the cut.

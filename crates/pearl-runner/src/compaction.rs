@@ -14,12 +14,6 @@ use pearl_provider::{ChatMessage, Role, ToolSpec};
 pub(crate) const PREFIX: &str = crate::prompts::NORMAL_SUMMARY_PREFIX;
 pub(crate) const SUFFIX: &str = crate::prompts::NORMAL_SUMMARY_SUFFIX;
 
-pub(crate) const NORMAL_SUMMARY_SYSTEM: &str = crate::prompts::NORMAL_SUMMARY_SYSTEM;
-
-pub(crate) const NORMAL_SUMMARY_FORMAT: &str = crate::prompts::NORMAL_SUMMARY_FORMAT;
-
-pub(crate) const NORMAL_SUMMARY_SPLIT_FORMAT: &str = crate::prompts::NORMAL_SUMMARY_SPLIT_FORMAT;
-
 /// The oneshot row's compact prompt, currently copied from mini-swe-agent.
 pub(crate) const ONESHOT_SUMMARY_PROMPT: &str = crate::prompts::ONESHOT_SUMMARY_PROMPT;
 
@@ -78,21 +72,22 @@ pub(crate) fn estimate_request(
     total
 }
 
-/// A prepared normal-row summary: what is compacted, what stays, and
-/// whether the cut has to be split at a turn boundary.
+/// A prepared normal-row summary: the prefix that will be summarized, the
+/// retained tail, and whether the retained tail starts partway through a task.
 #[derive(Debug, Clone)]
 pub(crate) struct NormalSummaryPreparation {
-    pub previous: String,
-    pub history: Vec<ChatMessage>,
-    pub prefix: Vec<ChatMessage>,
+    pub summarized: Vec<ChatMessage>,
     pub kept: Vec<ChatMessage>,
+    pub split: bool,
 }
 
 /// Split a conversation for normal-row rolling summarization.
 ///
 /// The newest `keep_tokens` stay native, whole tool exchanges are never torn,
 /// and an existing summary is updated rather than summarized twice. Returns
-/// `None` when there is nothing old enough to replace.
+/// `None` when there is nothing old enough to replace. The summarized prefix
+/// starts at message zero -- the previous summary included -- so the summary
+/// request is an exact prefix of the conversation the provider just cached.
 pub(crate) fn prepare_normal_history(
     messages: &[ChatMessage],
     keep_tokens: u32,
@@ -101,11 +96,6 @@ pub(crate) fn prepare_normal_history(
     let first_text = messages.first().map(|m| m.content.as_str()).unwrap_or("");
     let had_summary = first_text.starts_with(PREFIX) && first_text.ends_with(SUFFIX);
     let start = usize::from(had_summary);
-    let previous = if had_summary {
-        first_text[PREFIX.len()..first_text.len() - SUFFIX.len()].to_string()
-    } else {
-        String::new()
-    };
 
     // A cut is valid only between complete turns: no tool result may lose the
     // assistant call that asked for it, and options keep the final exchange
@@ -151,16 +141,10 @@ pub(crate) fn prepare_normal_history(
         .last()
         .unwrap_or(start);
     let split = !is_user_turn(&messages[cut]) && turn_start < cut;
-    let history_end = if split { turn_start } else { cut };
     Some(NormalSummaryPreparation {
-        previous,
-        history: messages[start..history_end].to_vec(),
-        prefix: if split {
-            messages[turn_start..cut].to_vec()
-        } else {
-            Vec::new()
-        },
+        summarized: messages[..cut].to_vec(),
         kept: messages[cut..].to_vec(),
+        split,
     })
 }
 
@@ -171,70 +155,24 @@ fn is_user_turn(message: &ChatMessage) -> bool {
         && !message.content.starts_with(PREFIX)
 }
 
-/// Serialize the history for a summary request. It is deliberately plain text:
-/// the summary prompt reads a conversation, it is not itself a model turn.
-pub(crate) fn serialize_for_summary(messages: &[ChatMessage]) -> String {
-    let mut lines = Vec::new();
-    for message in messages {
-        if let Some(reasoning) = &message.reasoning_content {
-            if !reasoning.trim().is_empty() {
-                lines.push(format!("[Assistant thinking]: {reasoning}"));
-            }
-        }
-        if !message.tool_calls.is_empty() {
-            for call in &message.tool_calls {
-                lines.push(format!(
-                    "[Assistant tool call]: {}({})",
-                    call.function.name, call.function.arguments
-                ));
-            }
-        }
-        if !message.content.trim().is_empty() {
-            let label = match message.role {
-                Role::System => "System",
-                Role::User => "User",
-                Role::Assistant => "Assistant",
-                Role::Tool => "Tool result",
-            };
-            let content = if message.role == Role::Tool && message.content.chars().count() > 2000 {
-                let head: String = message.content.chars().take(2000).collect();
-                format!(
-                    "{head}\n[... {} more characters truncated]",
-                    message.content.chars().count() - 2000
-                )
-            } else {
-                message.content.clone()
-            };
-            lines.push(format!("[{label}]: {content}"));
-        }
-    }
-    lines.join("\n\n")
-}
-
 /// The conversation and instruction one normal-row summary call carries.
+///
+/// The normal system prompt and the summarized prefix stay byte-for-byte the
+/// same as the main conversation, so a provider's prefix cache can serve the
+/// expensive part. Only the final instruction is new.
 pub(crate) fn normal_summary_request(
-    history: &[ChatMessage],
-    previous: &str,
+    system: &str,
+    summarized: Vec<ChatMessage>,
     split: bool,
 ) -> Vec<ChatMessage> {
-    let mut body = format!(
-        "<conversation>\n{}\n</conversation>\n\n",
-        serialize_for_summary(history)
-    );
-    if !previous.is_empty() {
-        body.push_str("<previous-summary>\n");
-        body.push_str(previous);
-        body.push_str("\n</previous-summary>\n\n");
-    }
-    body.push_str(if split {
-        NORMAL_SUMMARY_SPLIT_FORMAT
-    } else {
-        NORMAL_SUMMARY_FORMAT
-    });
-    vec![
-        ChatMessage::new(Role::System, NORMAL_SUMMARY_SYSTEM),
-        ChatMessage::new(Role::User, body),
-    ]
+    let mut messages = Vec::with_capacity(summarized.len() + 2);
+    messages.push(ChatMessage::new(Role::System, system));
+    messages.extend(summarized);
+    messages.push(ChatMessage::new(
+        Role::User,
+        crate::prompts::normal_summary_instruction(split),
+    ));
+    messages
 }
 
 /// Put a summary in front of the kept tail, in the normal-row envelope.
@@ -310,10 +248,13 @@ mod tests {
         assert!(!prepared.kept.is_empty());
         // Kept tail never begins with an orphan tool result.
         assert_ne!(prepared.kept[0].role, Role::Tool);
+        // The summarized prefix is an exact prefix of the conversation, so a
+        // provider's prefix cache can serve it.
+        assert_eq!(prepared.summarized, messages[..prepared.summarized.len()]);
     }
 
     #[test]
-    fn a_previous_summary_is_updated_not_nested() {
+    fn a_previous_summary_stays_at_the_front_of_the_prefix() {
         let meter = Meter::new();
         let messages = vec![
             user(&format!("{PREFIX}old{SUFFIX}")),
@@ -323,12 +264,10 @@ mod tests {
             ChatMessage::new(Role::Assistant, "latest answer"),
         ];
         let prepared = prepare_normal_history(&messages, 10, &meter).unwrap();
-        assert_eq!(prepared.previous, "old");
         assert!(
-            prepared
-                .history
-                .iter()
-                .all(|m| !m.content.starts_with(PREFIX))
+            prepared.summarized[0].content.starts_with(PREFIX),
+            "the previous summary left the summarized prefix"
         );
+        assert_eq!(prepared.summarized, messages[..prepared.summarized.len()]);
     }
 }

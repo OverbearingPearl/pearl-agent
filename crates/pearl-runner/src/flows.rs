@@ -297,9 +297,12 @@ impl<P: Provider + Sync> Runner<P> {
     /// nothing to compact or the summary did not reduce the request. The
     /// caller records the alert either way and keeps the original history when
     /// this returns `None`.
+    #[allow(clippy::too_many_arguments)]
     async fn compact_normal_history(
         &mut self,
         id: NodeId,
+        system: &str,
+        specs: &[ToolSpec],
         messages: &[ChatMessage],
         budget: ContextBudget,
         session: &Path,
@@ -316,75 +319,60 @@ impl<P: Provider + Sync> Runner<P> {
             );
             return Ok(None);
         };
-        let before = self.context_estimate(None, &[], messages);
-        let mut parts = Vec::new();
-        let mut tasks = vec![(prepared.history.clone(), prepared.previous.clone(), false)];
-        if !prepared.prefix.is_empty() {
-            tasks.push((prepared.prefix.clone(), String::new(), true));
-        }
-        for (history, previous, split) in tasks {
-            if history.is_empty() && previous.is_empty() {
-                continue;
-            }
-            let request_messages = compaction::normal_summary_request(&history, &previous, split);
-            let request = CompletionRequest {
-                model: model.to_string(),
-                messages: request_messages.clone(),
-                tools: Vec::new(),
-                effort: self.row_effort(self.is_commit_handoff(id)),
-                summary: None,
-                dialect: self.settings.dialect(),
-                window: budget.window,
-            };
-            let began = Instant::now();
-            let (completion, timing, streamed) = match self.ask_with_retry(id, &request).await {
-                Ok(answer) => answer,
-                Err(error) => {
-                    let _ = self.noticed(
-                        id,
-                        turn,
-                        format!("context: the summary request failed ({error}); keeping the original history"),
-                    );
-                    return Ok(None);
-                }
-            };
-            self.keep_thinking(id, &completion, streamed.as_deref())?;
-            let note = format!("context summary: {}", clip_said(&completion.content, 80));
-            self.learn(
-                id,
-                &request.messages,
-                completion.usage,
-                began.elapsed().as_millis() as u64,
-                timing,
-                note,
-                turn,
-                model,
-                request_images(&request.messages),
-                completion
-                    .reasoning
-                    .as_deref()
-                    .map(estimate_text)
-                    .unwrap_or(0),
-                completion.reasoning.clone(),
-                Vec::new(),
-            );
-            let Some(summary) = compaction::usable_summary(&completion) else {
+        let before = self.context_estimate(Some(system), specs, messages);
+        let request_messages =
+            compaction::normal_summary_request(system, prepared.summarized.clone(), prepared.split);
+        let request = CompletionRequest {
+            model: model.to_string(),
+            messages: request_messages.clone(),
+            tools: specs.to_vec(),
+            effort: self.row_effort(self.is_commit_handoff(id)),
+            summary: None,
+            dialect: self.settings.dialect(),
+            window: budget.window,
+        };
+        let began = Instant::now();
+        let (completion, timing, streamed) = match self.ask_with_retry(id, &request).await {
+            Ok(answer) => answer,
+            Err(error) => {
                 let _ = self.noticed(
                     id,
                     turn,
-                    "context: the model returned no usable summary; keeping the original history",
+                    format!("context: the summary request failed ({error}); keeping the original history"),
                 );
                 return Ok(None);
-            };
-            parts.push(if split {
-                format!("## Current Task (Early Messages)\n{summary}")
-            } else {
-                summary
-            });
-        }
-        let summary = parts.join("\n\n");
+            }
+        };
+        self.keep_thinking(id, &completion, streamed.as_deref())?;
+        let note = format!("context summary: {}", clip_said(&completion.content, 80));
+        self.learn(
+            id,
+            &request.messages,
+            completion.usage,
+            began.elapsed().as_millis() as u64,
+            timing,
+            note,
+            turn,
+            model,
+            request_images(&request.messages),
+            completion
+                .reasoning
+                .as_deref()
+                .map(estimate_text)
+                .unwrap_or(0),
+            completion.reasoning.clone(),
+            Vec::new(),
+        );
+        let Some(summary) = compaction::usable_summary(&completion) else {
+            let _ = self.noticed(
+                id,
+                turn,
+                "context: the model returned no usable summary; keeping the original history",
+            );
+            return Ok(None);
+        };
         let replacement = compaction::replace_normal_history(&summary, prepared.kept);
-        let after = self.context_estimate(None, &[], &replacement);
+        let after = self.context_estimate(Some(system), specs, &replacement);
         if summary.trim().is_empty() || after >= before {
             let _ = self.noticed(
                 id,
@@ -480,6 +468,8 @@ impl<P: Provider + Sync> Runner<P> {
                 if let Some(replacement) = self
                     .compact_normal_history(
                         id,
+                        &system,
+                        &specs,
                         &messages,
                         budget,
                         &session,
@@ -505,7 +495,7 @@ impl<P: Provider + Sync> Runner<P> {
             }
 
             let mut request_messages = Vec::with_capacity(messages.len() + 1);
-            request_messages.push(ChatMessage::new(Role::System, system));
+            request_messages.push(ChatMessage::new(Role::System, system.clone()));
             request_messages.extend(messages.iter().cloned());
             let request = CompletionRequest {
                 model: model.clone(),
@@ -561,6 +551,8 @@ impl<P: Provider + Sync> Runner<P> {
                         if let Some(replacement) = self
                             .compact_normal_history(
                                 id,
+                                &system,
+                                &specs,
                                 &messages,
                                 forced_budget,
                                 &session,
@@ -926,7 +918,7 @@ impl<P: Provider + Sync> Runner<P> {
             if budget.reached(estimate) {
                 self.context_alert(id, model_calls, estimate, &budget);
                 if let Some(summary) = self
-                    .compact_oneshot_history(id, &context, &budget, &model)
+                    .compact_oneshot_history(id, &specs, &context, &budget, &model)
                     .await?
                 {
                     messages.push(summary);
@@ -971,7 +963,7 @@ impl<P: Provider + Sync> Runner<P> {
                             ),
                         );
                         if let Some(summary) = self
-                            .compact_oneshot_history(id, &context, &forced, &model)
+                            .compact_oneshot_history(id, &specs, &context, &forced, &model)
                             .await?
                         {
                             messages.push(summary);
@@ -1128,9 +1120,11 @@ impl<P: Provider + Sync> Runner<P> {
     /// The oneshot compact context (currently following mini-swe-agent):
     /// replace everything after the system prompt and original task with one
     /// summary message.
+    #[allow(clippy::too_many_arguments)]
     async fn compact_oneshot_history(
         &mut self,
         id: NodeId,
+        specs: &[ToolSpec],
         context: &[ChatMessage],
         budget: &ContextBudget,
         model: &str,
@@ -1144,7 +1138,7 @@ impl<P: Provider + Sync> Runner<P> {
         let request = CompletionRequest {
             model: model.to_string(),
             messages: request_messages.clone(),
-            tools: Vec::new(),
+            tools: specs.to_vec(),
             effort: self.row_effort(false),
             summary: None,
             dialect: self.settings.dialect(),

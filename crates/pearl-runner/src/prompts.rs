@@ -154,9 +154,21 @@ Include read-files and modified-files lists when supported by the conversation. 
 Only summarize information present in the input. Omit obsolete or redundant details.";
 
 pub(crate) const NORMAL_SUMMARY_SPLIT_FORMAT: &str = "\
-Summarize the beginning of this user task so the retained later messages can be understood. \
-Use headings: Original Request, Early Progress, Context Needed to Continue. \
-Preserve exact paths, decisions, constraints and pending work. Do not infer later messages.";
+The retained tail begins partway through the current task. Make sure the summary covers \
+that task's beginning and early progress, not only the work before it. Preserve exact paths, \
+decisions, constraints and pending work. Do not infer messages after the cut.";
+
+/// The instruction appended after the normal conversation when its older
+/// stretch must be summarized. It keeps the normal system prompt and tools in
+/// place so the provider can serve the whole prefix from its cache.
+pub(crate) fn normal_summary_instruction(split: bool) -> String {
+    let mut said = format!("{NORMAL_SUMMARY_SYSTEM}\n\n{NORMAL_SUMMARY_FORMAT}");
+    if split {
+        said.push_str("\n\n");
+        said.push_str(NORMAL_SUMMARY_SPLIT_FORMAT);
+    }
+    said
+}
 
 /// The oneshot row's compact prompt, currently copied from mini-swe-agent.
 pub(crate) const ONESHOT_SUMMARY_PROMPT: &str = "\
@@ -275,6 +287,14 @@ mod tests {
         assert_eq!(
             NORMAL_SUMMARY_SPLIT_FORMAT,
             include_str!("../tests/golden/normal-summary-split-format.txt")
+        );
+        assert_eq!(
+            normal_summary_instruction(false),
+            include_str!("../tests/golden/normal-summary-instruction.txt")
+        );
+        assert_eq!(
+            normal_summary_instruction(true),
+            include_str!("../tests/golden/normal-summary-split-instruction.txt")
         );
         assert_eq!(
             ONESHOT_SUMMARY_PROMPT,
