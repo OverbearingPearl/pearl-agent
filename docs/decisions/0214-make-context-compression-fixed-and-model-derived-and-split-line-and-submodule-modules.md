@@ -7,7 +7,9 @@ Date: 2026-12-29
 Accepted. Amends
 [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md).
 Amended by [224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md):
-the cache share alerts on its average, not a kept minimum.
+the cache share alerts on its average, not a kept minimum; and by
+[225](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md):
+the decode rate is a time-weighted minute rate and alerts on that rate.
 
 ## Context
 
@@ -79,7 +81,8 @@ signal.
   - context fill: **maximum** — the risk is crossing the compression line;
   - cache share: **average** shown, **minimum** kept for the `< 90%` alert;
   - TTFT: **average** shown, **maximum** kept for the `>= 3s` alert;
-  - decode rate: **average** shown, **minimum** kept for the `<= 200/s` alert.
+  - decode rate: **time-weighted minute rate** shown and alerted on for the
+    `<= 200/s` band (ADR 225).
 - A minute with no sample keeps the last reading instead of falling to zero;
   an unknown cache share stays absent rather than printing zero.
 

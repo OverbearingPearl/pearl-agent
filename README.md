@@ -170,11 +170,13 @@ context rewrite:
   `seq`.
 - **The status row reads one minute, not one noisy frame.** Context fill shows
   the minute's maximum, because the risk is crossing the compression line;
-  cache share, TTFT and decode rate show the minute's average. The cache share
-  alerts on that average below 90%, so one cold round does not redden a
-  healthy minute; TTFT and decode keep the minute's worst sample for their
-  alert -- TTFT at or above 3 seconds, decode at or below 200 tokens/s -- so a
-  slow round is not averaged out of the warning. A minute with no sample keeps the last reading
+  cache share, TTFT and decode rate show the minute's average, and the decode
+  rate is the minute's tokens per second weighted by how long each round ran, so
+  one one-millisecond burst round cannot scale it up. The cache share alerts on
+  that average below 90%, so one cold round does not redden a healthy minute;
+  the decode rate alerts on the same time-weighted rate it prints, at or below
+  200 tokens/s; TTFT keeps the minute's worst sample for its alert, at or above
+  3 seconds, so a slow round is not averaged out of its warning. A minute with no sample keeps the last reading
   instead of dropping to zero. The cache share sits beside the launch's absolute
   prompt total (`up`), and a row's report and the telemetry dashboard name
   absolute up, average context, fresh per round, output and tool-output

@@ -1655,7 +1655,7 @@ gwt! {
 gwt! {
     given "a launch whose endpoint has just answered slowly"
     when "the surface draws its status row"
-    then "the row names the worst first-token wait and decode rate of the last minute and marks the slow one" {
+    then "the row names the worst first-token wait and the minute's decode rate and marks the slow one" {
         let gauge = pearl_gauge::Gauge::new();
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1697,6 +1697,48 @@ gwt! {
         assert!(
             head.contains("dec 166/s"),
             "the status row did not name the slow decode rate: {head:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a launch whose minute held one two-millisecond answer beside a longer one"
+    when "the surface draws its status row"
+    then "the decode rate stays a plausible throughput instead of a huge number, and the slow round still reddens it" {
+        let gauge = pearl_gauge::Gauge::new();
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let reply = |decode_ms: u64, down: u32| pearl_cost::Cost {
+            up: 12_000,
+            cached: 11_000,
+            down,
+            ms: decode_ms + 800,
+            ttft_ms: Some(800),
+            gen_ms: Some(decode_ms),
+            rounds: 1,
+            ..pearl_cost::Cost::default()
+        };
+        gauge.charge_for_model(reply(2_000, 500), at, "deepseek", "deepseek-flash");
+        gauge.charge_for_model(reply(2, 200), at + 1_000, "deepseek", "deepseek-flash");
+        let app = App::new(Queue::new()).with_gauge(gauge.clone());
+        let items = app.settings_items();
+        assert!(
+            items.iter().any(|item| item == "dec 350/s"),
+            "the one short round skewed the minute's decode rate: {items:?}"
+        );
+        assert!(!app.item_is_loud("dec 350/s"));
+        gauge.charge_for_model(reply(10_000, 750), at + 2_000, "deepseek", "deepseek-flash");
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let items = app.settings_items();
+        assert!(
+            items.iter().any(|item| item == "dec 121/s"),
+            "the slow round did not pull the minute's decode rate down: {items:?}"
+        );
+        assert!(
+            app.item_is_loud("dec 121/s"),
+            "a slow minute's decode rate was not marked loud"
         );
     }
 }

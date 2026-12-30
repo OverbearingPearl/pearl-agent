@@ -9,6 +9,8 @@ default flow. Amended by [209](0209-why-both-flows-share-one-round-budget.md):
 the two flows share one round budget. Amended by
 [224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md):
 the cache share alerts on the minute's average rather than its worst sample.
+Amended by [225](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md):
+the decode rate is a time-weighted minute rate and alerts on that rate.
 
 ## Context
 

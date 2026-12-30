@@ -931,8 +931,7 @@ impl App {
         if item.starts_with("dec ") {
             return self.gauge.endpoint_window().is_some_and(|window| {
                 window
-                    .decode_worst_per_s
-                    .or(window.decode_avg_per_s)
+                    .decode_avg_per_s
                     .is_some_and(|rate| rate <= SLOW_DECODE_PER_S)
             });
         }
@@ -955,9 +954,10 @@ impl App {
     /// The endpoint's readings as status-row items: `ttft 5.2s`, `dec 170/s`.
     /// The wait for the first token and the decode rate are the two numbers
     /// that say the answer is slow before the clock on a round does. Their
-    /// alert band is read from the same one-minute worst sample by
-    /// [`App::item_is_loud`], while `telemetry` paints the same averages and
-    /// worst values beside them, so both surfaces agree on what is healthy.
+    /// alert bands are read off the printed number by [`App::item_is_loud`]:
+    /// the worst first-token wait of the minute and the minute's time-weighted
+    /// decode rate, while `telemetry` paints the same values beside them, so
+    /// both surfaces agree on what is healthy.
     fn endpoint_items(&self) -> Vec<String> {
         let Some(window) = self.gauge.endpoint_window() else {
             return Vec::new();

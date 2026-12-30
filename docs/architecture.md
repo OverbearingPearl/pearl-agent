@@ -1089,10 +1089,13 @@ fill reaches the line. No key or setting changes the window or the compression p
 `Gauge` keeps a sliding minute for the readings the status row shows, and each
 metric chooses its aggregate deliberately: fill is the minute's maximum (the
 risk is crossing the compression line), while cache share, first-token wait and
-decode rate are averages (the steady experience). TTFT and decode keep the
-worst sample of the same minute for the alert style -- TTFT at or above 3
-seconds, decode at or below 200 tokens/s -- while the cache share alerts on
-the average itself: below 90%. A minute with no sample keeps the last reading rather
+decode rate are averages (the steady experience). The decode rate is weighted
+by how long each round ran, so the minute's reading is its true tokens per
+second rather than a mean that one one-millisecond round can distort. TTFT
+keeps the worst sample of the same minute for the alert style -- at or above 3
+seconds -- while the cache share alerts on the average itself: below 90%, and
+the decode rate alerts on the same time-weighted rate it prints: at or below
+200 tokens/s. A minute with no sample keeps the last reading rather
 than dropping to zero; an unknown cache rate prints nothing.
 
 When the estimate reaches the compression line the row records an alert and a
@@ -1456,8 +1459,8 @@ effort and lane keys are live; `N` steps lanes and `: lanes <n>` names one. The
 context item is the fixed model window and current fill, taking the alert style
 at the compression line; no key or setting changes it. The cache, TTFT and
 decode items are the one-minute aggregates above, each taking the alert style
-when its band was crossed (the cache average below 90%, the TTFT or decode worst
-sample past its line). The launch's absolute prompt
+when its band was crossed (the cache average below 90%, the time-weighted
+decode rate at or below 200/s, the TTFT worst sample at or above 3s). The launch's absolute prompt
 total (`up`) sits beside the cache share, and a row's report and the telemetry
 dashboard name absolute up, average context, fresh per round, output and
 tool-output characters too, so a high cache percentage cannot hide a large

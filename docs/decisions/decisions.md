@@ -221,4 +221,5 @@
 | 0222 | [Blink a flash three times and wake on each edge](0222-blink-a-flash-three-times-and-wake-on-each-edge.md) | Accepted. Amends [176](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md)'s |
 | 0223 | [Give each blink a full second and let the flash grow](0223-give-each-blink-a-full-second-and-let-the-flash-grow.md) | Accepted. Amends [222](0222-blink-a-flash-three-times-and-wake-on-each-edge.md). |
 | 0224 | [Alert the cache share on the minute's average, not its worst sample](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md) | Accepted. Amends |
+| 0225 | [Alert the decode rate on a time-weighted minute rate, not its worst sample](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md) | Accepted |
 

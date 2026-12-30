@@ -37,10 +37,9 @@ struct Reading {
     /// the maximum is the alert threshold.
     ttft_average: Sticky,
     ttft_worst: Sticky,
-    /// Decode rate: the average is the typical throughput, while the minimum
-    /// is the alert threshold.
+    /// Decode rate: the rounds' tokens per second across the minute, both the
+    /// reading the row shows and the alert it carries.
     decode_average: Sticky,
-    decode_worst: Sticky,
 }
 
 /// How long a sticky reading is held: the sliding minute the status row reads.
@@ -50,20 +49,23 @@ const PEAK_WINDOW_MS: i64 = 60_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Aggregate {
     Max,
-    Min,
     Average,
+    /// A rate weighted by the time it was measured over: a one-millisecond
+    /// round with a handful of tokens must not outweigh a long answer.
+    Rate,
 }
 
 /// One reading held over a sliding minute.
 ///
 /// The aggregate is chosen per metric: a capacity risk takes the maximum, a
-/// worst-case health signal can take the minimum, and a steady rate takes the
-/// average. A minute that saw no sample keeps the last reading instead of
+/// steady reading takes the average, and a rate is weighted by its sample's
+/// duration. A minute that saw no sample keeps the last reading instead of
 /// blanking the row.
 #[derive(Debug)]
 struct Sticky {
     aggregate: Aggregate,
-    samples: VecDeque<(i64, u32)>,
+    /// `(at, value, weight)`; the weight is only read by `Aggregate::Rate`.
+    samples: VecDeque<(i64, u32, u32)>,
     held: Option<u32>,
 }
 
@@ -76,8 +78,8 @@ impl Sticky {
         }
     }
 
-    fn record(&mut self, at: i64, value: u32) {
-        self.samples.push_back((at, value));
+    fn record(&mut self, at: i64, value: u32, weight: u32) {
+        self.samples.push_back((at, value, weight));
         self.prune(at);
         self.held = self.value();
     }
@@ -92,7 +94,7 @@ impl Sticky {
 
     fn prune(&mut self, now: i64) {
         let cutoff = now.saturating_sub(PEAK_WINDOW_MS);
-        while self.samples.front().is_some_and(|(at, _)| *at < cutoff) {
+        while self.samples.front().is_some_and(|(at, _, _)| *at < cutoff) {
             self.samples.pop_front();
         }
     }
@@ -101,10 +103,9 @@ impl Sticky {
         if self.samples.is_empty() {
             return None;
         }
-        let values = self.samples.iter().map(|(_, value)| u64::from(*value));
+        let values = self.samples.iter().map(|(_, value, _)| u64::from(*value));
         let out = match self.aggregate {
             Aggregate::Max => values.max().unwrap_or(0),
-            Aggregate::Min => values.min().unwrap_or(0),
             Aggregate::Average => {
                 let (sum, count) = values.fold((0u64, 0u64), |(sum, count), value| {
                     (sum.saturating_add(value), count + 1)
@@ -115,19 +116,36 @@ impl Sticky {
                     (sum + count / 2) / count
                 }
             }
+            Aggregate::Rate => {
+                let (sum, weight) =
+                    self.samples
+                        .iter()
+                        .fold((0u128, 0u128), |(sum, weight), (_, value, w)| {
+                            (
+                                sum.saturating_add(u128::from(*value) * u128::from(*w)),
+                                weight.saturating_add(u128::from(*w)),
+                            )
+                        });
+                if weight == 0 {
+                    0
+                } else {
+                    ((sum + weight / 2) / weight).min(u128::from(u32::MAX)) as u64
+                }
+            }
         };
         Some(out.min(u64::from(u32::MAX)) as u32)
     }
 }
 
 /// What the status row shows for the endpoint over the last minute: the
-/// average a person feels and the worst case that triggers an alert.
+/// average a person feels and the slowest first-token wait that triggers its
+/// alert. The decode rate alerts on its own average, which is a rate weighted
+/// by the time its rounds ran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndpointWindow {
     pub ttft_avg_ms: u32,
     pub ttft_worst_ms: u32,
     pub decode_avg_per_s: Option<u32>,
-    pub decode_worst_per_s: Option<u32>,
 }
 
 /// The cache reading over the last minute: the steady average the row shows
@@ -152,8 +170,7 @@ impl Default for Reading {
             cache_average: Sticky::new(Aggregate::Average),
             ttft_average: Sticky::new(Aggregate::Average),
             ttft_worst: Sticky::new(Aggregate::Max),
-            decode_average: Sticky::new(Aggregate::Average),
-            decode_worst: Sticky::new(Aggregate::Min),
+            decode_average: Sticky::new(Aggregate::Rate),
         }
     }
 }
@@ -194,7 +211,7 @@ impl Gauge {
     pub fn spent_at(&self, prompt_tokens: u32, at: i64) {
         let mut r = self.reading();
         r.prompt_tokens = prompt_tokens;
-        r.fill_peak.record(at, prompt_tokens);
+        r.fill_peak.record(at, prompt_tokens, 1);
     }
 
     /// Record a request's billed prompt and how much of it the provider
@@ -211,11 +228,11 @@ impl Gauge {
         r.prompt_tokens = prompt_tokens;
         r.prompt_total += u64::from(prompt_tokens);
         r.cache_hit += u64::from(cached);
-        r.fill_peak.record(at, prompt_tokens);
+        r.fill_peak.record(at, prompt_tokens, 1);
         if prompt_tokens > 0 {
             let share =
                 (u64::from(cached.min(prompt_tokens)) * 100 / u64::from(prompt_tokens)) as u32;
-            r.cache_average.record(at, share);
+            r.cache_average.record(at, share, 1);
         }
     }
 
@@ -260,8 +277,8 @@ impl Gauge {
     }
 
     /// The endpoint window the status row shows: the average first-token wait
-    /// and decode rate a person feels, beside the worst values that trigger
-    /// the slow alerts.
+    /// and decode rate a person feels, beside the slowest first-token wait that
+    /// triggers its alert.
     pub fn endpoint_window(&self) -> Option<EndpointWindow> {
         self.endpoint_window_at(now_millis())
     }
@@ -272,12 +289,10 @@ impl Gauge {
         let ttft_avg_ms = r.ttft_average.read(now)?;
         let ttft_worst_ms = r.ttft_worst.read(now).unwrap_or(ttft_avg_ms);
         let decode_avg_per_s = r.decode_average.read(now);
-        let decode_worst_per_s = r.decode_worst.read(now);
         Some(EndpointWindow {
             ttft_avg_ms,
             ttft_worst_ms,
             decode_avg_per_s,
-            decode_worst_per_s,
         })
     }
 
@@ -385,16 +400,16 @@ impl Gauge {
         let rounds = u64::from(cost.rounds.max(1));
         if let Some(ttft) = cost.ttft_ms {
             let per_round = (ttft / rounds).min(u64::from(u32::MAX)) as u32;
-            r.ttft_average.record(at, per_round);
-            r.ttft_worst.record(at, per_round);
+            r.ttft_average.record(at, per_round, 1);
+            r.ttft_worst.record(at, per_round, 1);
         }
         if let Some(decode) = cost.gen_ms
             && decode > 0
             && cost.down > 0
         {
             let rate = (u64::from(cost.down) * 1000 / decode).min(u64::from(u32::MAX)) as u32;
-            r.decode_average.record(at, rate);
-            r.decode_worst.record(at, rate);
+            let weight = decode.min(u64::from(u32::MAX)) as u32;
+            r.decode_average.record(at, rate, weight.max(1));
         }
     }
 

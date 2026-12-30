@@ -701,8 +701,9 @@ The live reading shared by the runner and the surface: prompt fill, cache share,
 first-token wait and decode rate over a sliding minute, plus launch spend and
 bills. Each sticky metric picks its aggregate: window fill is the minute's
 maximum (the risk is crossing the compression line), while cache, TTFT and
-decode show the minute's average. TTFT and decode keep the minute's worst
-sample for the alert style; the cache share alerts on that same average.
+decode show the minute's average; the decode rate is weighted by each round's
+run time. TTFT keeps the minute's worst sample for the alert style; the cache
+share and the decode rate alert on that same average.
 
 ### Settings
 

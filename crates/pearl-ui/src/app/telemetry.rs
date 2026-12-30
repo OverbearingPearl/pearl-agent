@@ -732,8 +732,9 @@ impl App {
             ));
         }
         // The endpoint's own state beside the averages above: the average
-        // the status row shows and the worst sample of the last minute that
-        // drives its warning. The threshold is shared with the status row.
+        // first-token wait and worst wait of the last minute, and the
+        // time-weighted decode rate the status row shows and alerts on. The
+        // threshold is shared with the status row.
         if let Some(window) = self.gauge.endpoint_window() {
             let mut spans: Vec<Span<'static>> =
                 vec![Span::styled(pad_right("last 1m", 11), style::dim())];
@@ -754,11 +755,8 @@ impl App {
                 spans.push(Span::raw("  "));
                 spans.push(Span::styled("dec ", style::dim()));
                 spans.push(Span::styled(
-                    format!(
-                        "{decode}/s (worst {}/s)",
-                        window.decode_worst_per_s.unwrap_or(decode)
-                    ),
-                    if window.decode_worst_per_s.unwrap_or(decode) <= SLOW_DECODE_PER_S {
+                    format!("{decode}/s"),
+                    if decode <= SLOW_DECODE_PER_S {
                         style::alert()
                     } else {
                         style::strong()

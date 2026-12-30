@@ -169,8 +169,9 @@ explicit message still overrides it. Worktree removal stays conservative.
   window is a fact about the model: neither a key nor a setting can change it.
   One-minute readings are sticky: context fill is the minute's maximum,
   cache/TTFT/decode are the minute's averages; the cache takes the alert below
-  90% on that average, TTFT and decode on the minute's worst sample (TTFT at or
-  above 3 seconds, decode at or below 200/s). With no sample in the minute the last
+  90% on that average, the decode rate at or below 200/s on the same
+  time-weighted average it prints, and TTFT on the minute's worst sample (at or
+  above 3 seconds). With no sample in the minute the last
   reading stays. A balance below 10 in its own currency takes the alert style
   on the money; no reading carries a warning glyph.
   Line/branch/worktree facts live in line group headers

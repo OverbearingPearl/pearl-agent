@@ -347,8 +347,8 @@ fn given_a_cold_round_inside_the_minute_when_the_cache_window_is_read_then_it_av
 }
 
 /// The endpoint's state as the row reads it: the average and slowest
-/// first-token wait and the average and lowest decode rate inside the minute,
-/// held after it until a new reply arrives.
+/// first-token wait and the time-weighted decode rate inside the minute, held
+/// after it until a new reply arrives.
 #[rstest]
 fn given_a_slow_reply_inside_the_minute_when_the_endpoint_window_is_read_then_it_holds_the_worst() {
     let gauge = Gauge::new();
@@ -367,7 +367,6 @@ fn given_a_slow_reply_inside_the_minute_when_the_endpoint_window_is_read_then_it
             ttft_avg_ms: 800,
             ttft_worst_ms: 800,
             decode_avg_per_s: Some(250),
-            decode_worst_per_s: Some(250),
         })
     );
     gauge.charge_at(reply(5_200, 5_000, 750), at + 5_000);
@@ -376,8 +375,7 @@ fn given_a_slow_reply_inside_the_minute_when_the_endpoint_window_is_read_then_it
         Some(pearl_gauge::EndpointWindow {
             ttft_avg_ms: 3_000,
             ttft_worst_ms: 5_200,
-            decode_avg_per_s: Some(200),
-            decode_worst_per_s: Some(150),
+            decode_avg_per_s: Some(179),
         })
     );
     assert_eq!(
@@ -385,8 +383,7 @@ fn given_a_slow_reply_inside_the_minute_when_the_endpoint_window_is_read_then_it
         Some(pearl_gauge::EndpointWindow {
             ttft_avg_ms: 3_000,
             ttft_worst_ms: 5_200,
-            decode_avg_per_s: Some(200),
-            decode_worst_per_s: Some(150),
+            decode_avg_per_s: Some(179),
         }),
         "a quiet minute dropped the slow reading"
     );
@@ -397,9 +394,33 @@ fn given_a_slow_reply_inside_the_minute_when_the_endpoint_window_is_read_then_it
             ttft_avg_ms: 700,
             ttft_worst_ms: 700,
             decode_avg_per_s: Some(270),
-            decode_worst_per_s: Some(270),
         }),
         "the slow minute outlived its own window"
+    );
+}
+
+/// A round whose first and last deltas landed a millisecond apart reports a
+/// huge rate on its own. The minute's decode rate is weighted by the time each
+/// round ran, so the short round is a drop in the bucket rather than the whole
+/// reading, and a slow round still pulls the rate down.
+#[rstest]
+fn given_a_tiny_round_and_a_long_one_when_the_decode_window_is_read_then_the_long_round_governs() {
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    let reply = |decode_ms: u64, down: u32| pearl_cost::Cost {
+        ttft_ms: Some(500),
+        gen_ms: Some(decode_ms),
+        down,
+        rounds: 1,
+        ..pearl_cost::Cost::default()
+    };
+    gauge.charge_at(reply(2_000, 500), at);
+    gauge.charge_at(reply(1, 200), at + 1_000);
+    let window = gauge.endpoint_window_at(at + 1_000).expect("a window");
+    assert_eq!(
+        window.decode_avg_per_s,
+        Some(350),
+        "a one-millisecond round outweighed a two-second one: {window:?}"
     );
 }
 
@@ -445,8 +466,7 @@ fn given_endpoint_samples_inside_a_minute_the_window_reports_averages_and_worst_
         Some(pearl_gauge::EndpointWindow {
             ttft_avg_ms: 2_233,
             ttft_worst_ms: 5_200,
-            decode_avg_per_s: Some(223),
-            decode_worst_per_s: Some(150),
+            decode_avg_per_s: Some(199),
         })
     );
 }
