@@ -54,7 +54,7 @@ written once at the launch root and cannot name every possible row's tree.
 2. When a row's root differs from the launch root, the runner compares the
    row's tree instructions and tree skills with the launch root's. If they
    differ, it appends a `Note` after the row's request naming the row's tree
-   and carrying only that tree's `AGENTS.md` words and `.pearl/skills` names.
+   and carrying only that tree's `AGENTS.md` words and `.agents/skills` names.
    `Note` replays as a user turn, is not spared by a fold, and folds away with
    the row's interior once the row settles, so later rows do not pay for it.
    A worktree of the same tree produces the same words as the launch root and
