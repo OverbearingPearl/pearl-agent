@@ -4,8 +4,9 @@ This page records the verified results of the read-only audits carried on
 line `pearl-agent-10`: why a row typed on a workline is auto-dispatched back
 to the same repository's baseline, and what breaks on Windows. It is a pointer
 index — every item names where the behaviour lives and what remains open.
-Line numbers are as of `727db96e`; the auto-dispatch item below is fixed, the
-Windows items remain open.
+Line numbers are as of `727db96e` unless an item says otherwise; the
+auto-dispatch item below is fixed, and the Windows items record which of them
+the later Windows work closed.
 
 ## Auto-dispatch moved a workline row to its own repository's baseline (fixed)
 
@@ -45,21 +46,23 @@ own-baseline case in
 
 ## Windows support gaps
 
-All items are open. A claim marked *(needs Windows run)* comes from reading
-the source and needs a runtime check before it is treated as a measurement.
+The line that audited these wrote them as open. Items marked **fixed** below
+have since been changed in the tree; the rest are still open. A claim marked
+*(needs Windows run)* comes from reading the source and needs a runtime check
+before it is treated as a measurement.
 
 ### Functional — P0
 
-1. **The confined shell is Git Bash, but MSYS tools cannot start inside the
-   sandbox.** `crates/pearl-runner/src/tools.rs:155-232` finds Git Bash on
-   Windows, while `crates/pearl-sandbox/src/lib.rs:463-476` documents that
-   MSYS `cat`, `grep` and `sed` die in the loader with `0xC0000142`. The
-   prompts at `crates/pearl-runner/src/prompts.rs:74-150` still teach Unix
-   commands. *(needs Windows run)*
-2. **`startup_refusal` is not wired into product code.** It exists at
-   `crates/pearl-sandbox/src/lib.rs:463` but only sandbox tests call it;
-   `crates/pearl-runner/src/tools.rs:1088-1098` checks only `denied_program`
-   and `refusal`, so loader failures surface as bare negative exit codes.
+1. **Fixed: the confined shell was Git Bash, whose MSYS tools cannot start in
+   the sandbox.** The normal row now runs `cmd /C <script>` with the command
+   in a `.cmd` file beside the capture, one path with no external shell,
+   matching ADR 19; `write_windows_script` (`crates/pearl-runner/src/tools.rs`)
+   adds `chcp 65001` so the capture is UTF-8, and `oneshot_bash` writes the
+   same kind of script. The POSIX `bash -lc` path is unchanged.
+2. **Fixed: `startup_refusal` is wired into product code.** The non-zero exit
+   path in `tools.rs` and the oneshot path both ask
+   `pearl_sandbox::startup_refusal(rc)` now, and the Windows refusal table
+   carries German, French, Spanish, Korean and Russian phrases.
 3. **Windows read grants are much narrower than "writes only" implies.** The
    drive-root loop at `crates/pearl-sandbox/src/windows.rs:353-357` tests
    `Path::new(&drive).parent().is_some()`, which is false for `C:\`, so the
@@ -79,20 +82,19 @@ the source and needs a runtime check before it is treated as a measurement.
    `impl Drop for WinChild` at `:145`), while `BASH_ABOUT`
    (`crates/pearl-runner/src/prompts.rs:247`) tells the model to use
    `nohup CMD > LOG 2>&1 &`.
-6. **A long command can overflow the Windows environment block.** Commands up
-   to 30,000 UTF-16 code units travel in `__PEARL_COMMAND`
-   (`crates/pearl-runner/src/tools.rs:236-263`); the whole environment block is
-   limited to 32,767 characters, and `PATH` already occupies part of it.
-7. **Oneshot rows run `cmd /C` under a bash prompt.** The Windows branch is at
-   `crates/pearl-runner/src/tools.rs:1150`, the prompt examples are bash at
-   `crates/pearl-runner/src/prompts.rs:75-150`, and `uname` is spawned at
-   `crates/pearl-runner/src/oneshot.rs:65-79`. `cmd /C` also has an 8191
-   character command-line limit with no file fallback. *(needs Windows run)*
-8. **Output is decoded as UTF-8 lossy.** `crates/pearl-runner/src/tools.rs:127-129`
-   replaces OEM-code-page `cmd` output and UTF-16LE PowerShell output with
-   replacement characters. The localized Windows refusal phrases are UTF-8
-   literals at `crates/pearl-sandbox/src/lib.rs:418-423`, so a GBK code page
-   cannot match them. *(needs Windows run)*
+6. **Fixed: a long command can overflow the Windows environment block.**
+   Commands no longer travel in `__PEARL_COMMAND`; the Windows path writes
+   them to a `.cmd` file, so the environment block no longer carries the
+   command text.
+7. **Fixed: oneshot rows ran `cmd /C` under a bash prompt.** `uname` returns
+   the standard library's constants on Windows
+   (`crates/pearl-runner/src/oneshot.rs`), and `oneshot_bash` writes a `.cmd`
+   script instead of passing the command through `cmd /C`'s argv, so an
+   8191-character command line is no longer the ceiling.
+8. **Fixed: output was decoded as UTF-8 lossy.** `decode_output`
+   (`crates/pearl-runner/src/tools.rs`) asks the OEM code page through
+   `MultiByteToWideChar` before falling back to `from_utf8_lossy`, and folds
+   CRLF to LF on that platform alone.
 9. **Text file tools only read UTF-8.** `crates/pearl-tools/src/fs.rs:121`,
    `:173`, `:186` use `read_to_string`; UTF-16 files saved by PowerShell or
    older Windows editors are rejected, and UTF-8 writes normalize line endings.
@@ -117,16 +119,21 @@ the source and needs a runtime check before it is treated as a measurement.
     workspace for the in-process file tools.
 14. **Case-insensitive filesystem assumptions.** `SKIP_DIRS` and the name
     comparisons at `crates/pearl-tools/src/scope.rs:17-25`, `:56` are
-    case-sensitive; only `.git` gets a case-insensitive check (`:417`).
+    case-sensitive; only `.git` gets a case-insensitive check (`:417`). Glob
+    segments now fold ASCII case on Windows
+    (`crates/pearl-tools/src/search.rs`), and `strip_root` keeps the original
+    spelling of the tail (`crates/pearl-tools/src/paths.rs`).
 15. **External editor launch.** `crates/pearl-ui/src/external.rs:19-26` splits
     `$EDITOR` on whitespace and `:107` spawns the program directly, so quoted
     paths and `.cmd` shims such as Windows `code` fail; `:30-31` recommends
     `code --wait` anyway.
-16. **Clipboard and terminal fallbacks.** The Windows clipboard reads/writes
-    each spawn PowerShell (external `pearl-clipboard` repository);
-    `crates/pearl-ui/src/terminal_copy.rs:64-69` only recognises
-    `Apple_Terminal` as OSC 52 blind, so legacy conhost can swallow a copy;
-    the terminal probe is Unix-only in the external `pearl-terminal` crate.
+16. **Fixed in the external crates: clipboard and terminal keys.** The Windows
+    clipboard is asked through the Win32 API (`pearl-clipboard`), and the
+    terminal probe reports the console's keys as carrying their own modifiers
+    (`pearl-terminal`), so the editors' Ctrl/Alt letter bindings are back.
+    `crates/pearl-ui/src/terminal_copy.rs:64-69` still only recognises
+    `Apple_Terminal` as OSC 52 blind, so legacy conhost can swallow a copy; a
+    picture paste still starts `powershell` once.
 17. **Per-worktree AppContainer profiles and ACEs accumulate.** A profile SID is
     derived from the workspace path (`crates/pearl-sandbox/src/windows.rs:501`,
     `:351`), so every workline pays the grant walk
@@ -151,20 +158,23 @@ the source and needs a runtime check before it is treated as a measurement.
 
 ### Tests and documentation — P2
 
-20. **Core stories are gated off Windows.**
-    `#![cfg(not(windows))]` covers
-    `crates/pearl-git/tests/{worktree,ignore,ignore-fast-path,launcher-env}-tests.rs`,
+20. **Core stories are partly gated off Windows.** `ignore-tests` and
+    `worktree-tests` in `pearl-git` now run on Windows, with the three stories
+    that need a POSIX hook script carrying `#[cfg(unix)]`; still switched off
+    whole are `crates/pearl-git/tests/{ignore-fast-path,launcher-env}-tests.rs`,
     `crates/pearl-runner/tests/{worktree,lane}-tests.rs`,
     `crates/pearl/tests/{git-safety,edit-conflict}-tests.rs`, and individual
     Unix-only cases in `crates/pearl-runner/tests/tools-tests.rs:111-155` and
     `crates/pearl/tests/default-model-tests.rs:113`. Sandbox stories on Windows
-    drive `cmd /C` (`crates/pearl-sandbox/tests/sandbox-tests.rs:37-57`), so
-    Git Bash and MSYS tools are untested.
+    drive `cmd /C` (`crates/pearl-sandbox/tests/sandbox-tests.rs:37-57`).
 21. **Documentation drift.** `docs/safety.md:7-8` promises "nothing for you to
-    install", but ordinary rows need Git for Windows and the clipboard needs
+    install", but a row's shell is `cmd` and the picture clipboard still starts
     PowerShell; ADR 18 describes drive-root read grants the code skips;
     `crates/pearl-sandbox/src/windows.rs:690-694` says PATH, Node and the Rust
     toolchain directories are granted, while `program_dir_uncached`
     (`:779-829`) grants only the spawned program's directory and Git siblings.
-    The `windows-sys` `Win32_Globalization` feature in
-    `crates/pearl-runner/Cargo.toml:36` has no user in the sources.
+22. **Nothing above has been run on a real Windows machine by this line.** The
+    Windows branches compile for `x86_64-pc-windows-msvc`
+    (`pearl-tools`, `pearl-sandbox`, `pearl-git`, `pearl-clipboard`), but the
+    AppContainer acceptance of a batch file, the Job Object kill of a `cmd`
+    tree and the console's key events are reasoned from the code, not observed.
