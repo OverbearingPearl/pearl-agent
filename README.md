@@ -451,6 +451,7 @@ wrapper.
 | [docs/roadmap.md](docs/roadmap.md) | Promises and the acceptance that proves them |
 | [docs/perf.md](docs/perf.md) | Measurements, commands and halve targets |
 | [docs/ci-upstream.md](docs/ci-upstream.md) | Defects in the shared `ci/` suite this tree works around |
+| [docs/known-issues.md](docs/known-issues.md) | Verified pointers: Windows support gaps and auto-dispatch |
 | [docs/decisions/decisions.md](docs/decisions/decisions.md) | Settled decisions |
 | [AGENTS.md](AGENTS.md) | Project facts and constraints |
 
