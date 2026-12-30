@@ -7,6 +7,7 @@
 //! repositories are reachable from one launch root.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -330,4 +331,151 @@ pub fn submodule_paths(repo_root: &Path) -> Vec<String> {
         paths.insert(key, found.clone());
     }
     found
+}
+
+/// The gitlink paths and the commits the worktree's index records for them.
+fn gitlinks_with_commit(root: &Path) -> Vec<(String, String)> {
+    let Ok(out) = git(root, &["ls-files", "--stage", "-z"]) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter_map(|entry| {
+            let (meta, path) = entry.split_once('\t')?;
+            let mut fields = meta.split_whitespace();
+            let mode = fields.next()?;
+            let oid = fields.next()?;
+            (mode == "160000" && !oid.is_empty()).then(|| (path.to_string(), oid.to_string()))
+        })
+        .collect()
+}
+
+/// A path without Windows' `\\?\` extended prefix, resolved where it exists.
+/// Git for Windows and MSYS2 read plain drive paths; the extended prefix that
+/// `canonicalize` adds is not understood by every program Pearl launches.
+fn plain_path(path: &Path) -> PathBuf {
+    let real = crate::paths::real(path);
+    PathBuf::from(crate::paths::display(&real.to_string_lossy()).into_owned())
+}
+
+/// Whether a `.gitmodules` path stays inside its repository. A path such as
+/// `../vendor/tks` lives outside the tree and cannot be mirrored inside a
+/// line's worktree without writing somewhere else; leave it to its own line.
+fn inside_repository(rel: &str) -> bool {
+    use std::path::Component;
+    Path::new(rel)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+}
+
+/// Check out every submodule of a superproject worktree as a local linked
+/// worktree of the main checkout's submodule repository.
+///
+/// `git worktree add` copies the superproject's files but leaves its submodule
+/// directories empty. A row whose task spans the family needs those trees as
+/// much as any other checkout, so each gitlink is materialized from the local
+/// object store already present in `repo` — no clone and no network. Existing
+/// submodule worktrees are left alone, so this is cheap after the first row.
+/// Returns how many submodule worktrees were created.
+pub fn materialize_worktree(repo: &Path, worktree: &Path) -> io::Result<usize> {
+    materialize_worktree_at(&plain_path(repo), &plain_path(worktree), 0)
+}
+
+fn materialize_worktree_at(repo: &Path, worktree: &Path, depth: usize) -> io::Result<usize> {
+    if depth > 32 {
+        return Ok(0);
+    }
+    let mut made = 0usize;
+    for (rel, oid) in gitlinks_with_commit(worktree) {
+        if !inside_repository(&rel) {
+            continue;
+        }
+        let target = worktree.join(&rel);
+        if target.join(".git").exists() {
+            // Already materialized. Nested submodules were created with it.
+            continue;
+        }
+        let source = repo.join(&rel);
+        if !crate::worktree::is_checkout(&source) {
+            // The main checkout has not initialized this submodule. Leave the
+            // empty directory rather than reaching for the network here.
+            continue;
+        }
+        if target.exists() {
+            if !target.is_dir() {
+                continue;
+            }
+            if std::fs::read_dir(&target)?.next().is_some() {
+                continue;
+            }
+        }
+        let target_text = crate::paths::display(&target.to_string_lossy()).into_owned();
+        let mut added = git(
+            &source,
+            &["worktree", "add", "-q", "--detach", &target_text, &oid],
+        )?;
+        if !added.status.success() {
+            // A vanished earlier checkout can leave a registration at the same
+            // path; pruning removes only that stale bookkeeping.
+            let _ = git(&source, &["worktree", "prune"])?;
+            added = git(
+                &source,
+                &["worktree", "add", "-q", "--detach", &target_text, &oid],
+            )?;
+        }
+        if !added.status.success() {
+            continue;
+        }
+        made += 1;
+        made += materialize_worktree_at(&source, &target, depth + 1)?;
+    }
+    Ok(made)
+}
+
+/// Remove the submodule worktrees a superproject worktree carries, before its
+/// own `git worktree remove` runs. Conservative: a dirty submodule worktree is
+/// left in place and answers `false`, so no work is discarded.
+pub fn release_worktree(repo: &Path, worktree: &Path) -> io::Result<bool> {
+    release_worktree_at(&plain_path(repo), &plain_path(worktree), 0)
+}
+
+fn release_worktree_at(repo: &Path, worktree: &Path, depth: usize) -> io::Result<bool> {
+    if depth > 32 {
+        return Ok(true);
+    }
+    for (rel, _) in gitlinks_with_commit(worktree) {
+        if !inside_repository(&rel) {
+            continue;
+        }
+        let target = worktree.join(&rel);
+        if !target.exists() {
+            continue;
+        }
+        let source = repo.join(&rel);
+        if target.join(".git").exists() {
+            if !crate::worktree::is_checkout(&source) {
+                return Ok(false);
+            }
+            if !release_worktree_at(&source, &target, depth + 1)? {
+                return Ok(false);
+            }
+            let target_text = crate::paths::display(&target.to_string_lossy()).into_owned();
+            let removed = git(&source, &["worktree", "remove", &target_text])?;
+            if !removed.status.success() {
+                return Ok(false);
+            }
+            // `git worktree remove` deletes the checkout directory. The
+            // superproject still records a gitlink at that path, and its own
+            // worktree is considered dirty while the directory is missing.
+            // Put the empty directory back so the superproject can be removed
+            // cleanly; `git worktree remove` deletes it right after.
+            std::fs::create_dir_all(&target)?;
+        } else if target.is_dir() && std::fs::read_dir(&target)?.next().is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

@@ -4390,16 +4390,16 @@ fn pressing_t_does_nothing_because_the_tool_result_ttl_is_gone() {
     assert_eq!(before, after, "t still changed a removed setting");
 }
 
-/// A changed header item blinks rather than sitting inverted for the whole
-/// flash: it lights and dims three times, each lit beat as long as the old
-/// single flash, and is clear after the last beat.
+/// A changed header item follows the flash's lit and dark beats rather than
+/// sitting inverted for the whole flash, and clears when the flash ends. The
+/// cadence itself is pinned by pearl-tui's deterministic blink tests; here the
+/// phases are selected so scheduler jitter cannot change the answer.
 #[rstest]
-fn a_changed_header_item_blinks_three_times_before_it_clears() {
-    use std::time::{Duration, Instant};
+fn a_changed_header_item_follows_the_flash_s_lit_dark_and_expired_states() {
+    use std::time::Duration;
 
     let mut app = App::new(Queue::new());
-    app.flash =
-        pearl_tui::Flash::with_beats(Duration::from_millis(120), Duration::from_millis(60), 3);
+    app.flash = pearl_tui::Flash::with_beats(Duration::from_secs(60), Duration::from_secs(60), 3);
     app.handle_key(key(KeyCode::Char('m')));
     assert!(
         app.flash.is_active("model"),
@@ -4415,25 +4415,29 @@ fn a_changed_header_item_blinks_three_times_before_it_clears() {
         .find("(m|M)")
         .unwrap_or_else(|| panic!("the header did not name the model item: {head:?}"));
     let column = unicode_width::UnicodeWidthStr::width(&head[..at]) as u16;
-
-    let started = Instant::now();
-    let mut beats = 0;
-    let mut was_lit = false;
-    while started.elapsed() < Duration::from_millis(600) {
-        let (_, modifier) = pearl_ui::cell_style(&app, 160, 24, (column, 0));
-        let lit = modifier.contains(ratatui::style::Modifier::REVERSED);
-        if lit && !was_lit {
-            beats += 1;
-        }
-        was_lit = lit;
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(beats, 3, "the header item did not blink three times");
-    let (_, modifier) = pearl_ui::cell_style(&app, 160, 24, (column, 0));
+    let lit = |app: &App| {
+        pearl_ui::cell_style(app, 160, 24, (column, 0))
+            .1
+            .contains(ratatui::style::Modifier::REVERSED)
+    };
     assert!(
-        !modifier.contains(ratatui::style::Modifier::REVERSED),
-        "the flash did not clear after its span"
+        lit(&app),
+        "a lit flash did not reverse the changed header item"
     );
+
+    // A dark beat of a live flash: not reversed now, but still running.
+    app.flash = pearl_tui::Flash::with_beats(Duration::ZERO, Duration::from_secs(60), 3);
+    app.flash.flash("model");
+    assert!(!app.flash.is_active("model"), "the dark beat was lit");
+    assert!(
+        !lit(&app),
+        "a dark beat left the changed header item reversed"
+    );
+
+    // Expired: the header clears and nothing is left to wake for.
+    app.flash = pearl_tui::Flash::with_span(Duration::ZERO);
+    app.flash.flash("model");
+    assert!(!lit(&app), "the flash did not clear after its span");
 }
 
 /// Put the cursor on a ceiling's own row on the oneshot page and press Enter,

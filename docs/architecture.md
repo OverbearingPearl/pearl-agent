@@ -826,6 +826,12 @@ checkout of that repository on the line's own branch: a vanished registration
 is pruned and the worktree rebuilt on its branch, while a path holding anything
 else is refused without being deleted and the row fails with the reason. The
 runner then rebases the worktree onto the repository's current commit.
+A superproject workline also materializes its in-tree submodules as detached
+linked worktrees of the main checkout's existing submodule repositories, at
+the gitlink commits, recursively and without network (ADR 229). A family-wide
+task therefore finds the complete tree inside its own line, and line cleanup
+removes the submodule worktrees before the superproject worktree; a dirty
+submodule keeps the line rather than being discarded.
 Committed work on a workline is merged back by a merge row on the baseline of
 the same repository, requested as soon as the line has work to land: the row
 waits in that baseline's serial queue behind earlier work and runs when the
@@ -1703,7 +1709,9 @@ under way.
 - **Rewrite** retitles a node in place -- a queued node's words are the whole
   objective, a live one is also steered; **cancel** stops one, and on a settled
   one `c drop` forgets the row leaving git untouched; **retry** queues a
-  finished one again.
+  finished one again as a fresh attempt (ADR 228): the row's `attempt` rises,
+  log entries carry that attempt, and replay keeps only the current attempt's
+  rounds while the old rounds stay in the log as the billing record.
 - A sentence whose row settled while it was being typed is refused by the row
   and kept by the surface as a task one `Enter` back and one `Enter` to place
   away: retyping is the human paying for a race they did not run.

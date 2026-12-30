@@ -135,6 +135,11 @@ pub struct Node {
     pub id: NodeId,
     #[serde(default)]
     pub serial: u64,
+    /// How many times the human has retried this row. A retry starts a fresh
+    /// attempt: every entry the runner appends carries this number, and replay
+    /// ignores an earlier attempt of the same row.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt: u32,
     /// The fixed work line this row belongs to.
     #[serde(default)]
     pub line: Option<NodeId>,
@@ -320,6 +325,7 @@ impl Node {
         Self {
             id,
             serial: 0,
+            attempt: 0,
             line,
             title: title.into(),
             key: None,

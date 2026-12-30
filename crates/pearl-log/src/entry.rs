@@ -48,6 +48,10 @@ pub enum Role {
 /// tool message records the id it answers. Without them the replay is a
 /// conversation with an unanswered question in it, which endpoints refuse:
 /// DeepSeek answers `messages[84]: missing field 'tool_call_id'`.
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub seq: u64,
@@ -82,6 +86,11 @@ pub struct Entry {
     /// topic moves its record with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    /// Which attempt of `task` this entry belongs to. Zero is the first run
+    /// and what an old log without this field reads as; a retry raises the
+    /// row's attempt so replay can leave the previous run's rounds behind.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt: u32,
     /// When the record was written, in milliseconds since the Unix epoch. The
     /// writer stamps it, so every line carries the instant a `seq` cannot
     /// give: a gap between two entries is a duration, and a log read back
@@ -103,6 +112,7 @@ impl Entry {
             call: None,
             topic: None,
             task: None,
+            attempt: 0,
             at: None,
         }
     }
@@ -118,6 +128,7 @@ impl Entry {
             call: None,
             topic: None,
             task: None,
+            attempt: 0,
             at: None,
         }
     }
@@ -133,6 +144,7 @@ impl Entry {
             call: Some(call.into()),
             topic: None,
             task: None,
+            attempt: 0,
             at: None,
         }
     }

@@ -1429,3 +1429,85 @@ fn given_an_out_of_tree_submodule_when_discovered_then_it_is_found_and_named() {
         "an unrelated path named the submodule"
     );
 }
+
+#[rstest]
+fn given_a_superproject_with_a_submodule_when_a_worktree_is_created_then_the_submodule_is_checked_out()
+ {
+    let sub = repo();
+    let sup = repo();
+    let sub_text = sub.path().to_string_lossy().to_string();
+    git(
+        sup.path(),
+        &["submodule", "add", "-q", &sub_text, "libs/sub"],
+    );
+    git(sup.path(), &["commit", "-qm", "add submodule"]);
+
+    let path = create_worktree(sup.path(), "family", "line-family", "HEAD")
+        .expect("the line worktree is created");
+
+    let checked_out = path.join("libs/sub");
+    assert!(
+        checked_out.join("a.txt").is_file(),
+        "the superproject worktree left its submodule unexpanded"
+    );
+    assert_eq!(
+        git(&checked_out, &["rev-parse", "HEAD"]),
+        git(sup.path(), &["rev-parse", "HEAD:libs/sub"]),
+        "the submodule worktree did not stand on the gitlink commit"
+    );
+
+    assert!(
+        release_line_worktree(sup.path(), &path, "line-family").unwrap(),
+        "a clean superproject worktree with a clean submodule could not be released"
+    );
+    assert!(!path.exists(), "the line worktree stayed behind");
+    let listed = git(
+        &sup.path().join("libs/sub"),
+        &["worktree", "list", "--porcelain"],
+    );
+    assert_eq!(
+        listed
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count(),
+        1,
+        "the submodule worktree registration stayed after the line retired:\n{listed}"
+    );
+}
+
+#[rstest]
+fn given_a_nested_submodule_when_a_superproject_worktree_is_created_then_every_level_is_checked_out()
+ {
+    let inner = repo();
+    let outer = repo();
+    let sup = repo();
+    let inner_text = inner.path().to_string_lossy().to_string();
+    git(
+        outer.path(),
+        &["submodule", "add", "-q", &inner_text, "components/inner"],
+    );
+    git(outer.path(), &["commit", "-qm", "add inner"]);
+    let outer_text = outer.path().to_string_lossy().to_string();
+    git(
+        sup.path(),
+        &["submodule", "add", "-q", &outer_text, "libs/outer"],
+    );
+    git(sup.path(), &["commit", "-qm", "add outer"]);
+    git(
+        sup.path(),
+        &["submodule", "update", "--init", "--recursive"],
+    );
+
+    let path = create_worktree(sup.path(), "nested", "line-nested", "HEAD")
+        .expect("the line worktree is created");
+
+    assert!(
+        path.join("libs/outer/components/inner/a.txt").is_file(),
+        "the nested submodule was left unexpanded inside the line worktree"
+    );
+    assert!(
+        release_line_worktree(sup.path(), &path, "line-nested").unwrap(),
+        "the nested-submodule worktree could not be released"
+    );
+    assert!(!path.exists(), "the line worktree stayed behind");
+}

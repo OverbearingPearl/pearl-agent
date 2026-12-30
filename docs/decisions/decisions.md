@@ -224,4 +224,6 @@
 | 0225 | [Alert the decode rate on a time-weighted minute rate, not its worst sample](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md) | Accepted. Amends |
 | 0226 | [Bound shell output and guide paths in the normal prompt](0226-bound-shell-output-and-guide-paths-in-the-normal-prompt.md) | Accepted. Amends [221](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md) |
 | 0227 | [Keep the act on hand to one row and unfold it with T](0227-keep-the-act-on-hand-to-one-row-and-unfold-it-with-t.md) | Accepted |
+| 0228 | [Start a retried row with a fresh conversation](0228-start-a-retried-row-with-a-fresh-conversation.md) | Accepted. |
+| 0229 | [Materialize submodules in a superproject worktree](0229-materialize-submodules-in-a-superproject-worktree.md) | Accepted. Complements [190](0190-dispatch-along-the-repository-hierarchy.md) |
 

@@ -109,9 +109,14 @@ pearl-chat "summarize this repo"
   fill, and no key or setting changes it. `a` always lands on the line under
   the cursor, running or not. Multiple lines show a coloured overview strip
   with `●running ▶runnable ○held` counts per line, and the runner creates
-  each workline's worktree on first use. A superproject line refuses writes
-  inside a submodule and commits only its own paths, never unrelated dirty
-  files or submodule gitlinks.
+  each workline's worktree on first use. A superproject workline also
+  materializes its in-tree submodules as local worktrees of the main checkout,
+  so a family-wide task sees the complete tree inside its own line; retiring
+  the line removes those submodule worktrees too. A superproject line refuses
+  writes inside a submodule and commits only its own paths, never unrelated
+  dirty files or submodule gitlinks. Retrying a settled row starts a fresh
+  attempt: the previous attempt's rounds remain in the log as billing record
+  but are not replayed into the new conversation.
 - Every operation class — edit, write, shell — confined by the host OS on
   macOS, Linux and Windows; a row commits through Pearl's commit tool on its
   line's branch. The tool asks the model to write a meaningful commit message

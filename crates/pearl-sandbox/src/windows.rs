@@ -793,6 +793,22 @@ fn program_dir_uncached(program: &str) -> Vec<String> {
     if named.components().count() > 1 {
         if let Some(parent) = named.parent() {
             push(parent.to_string_lossy().into_owned());
+            // Git for Windows keeps bash.exe in `bin` but its runtime and
+            // helper programs in `usr\bin` and `mingw64\bin`, with profile
+            // files under `etc`. An AppContainer child cannot read siblings
+            // of the program's own directory unless they are named here.
+            let under_bin = parent
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("bin"));
+            if under_bin && let Some(root) = parent.parent() {
+                for extra in [
+                    root.join("usr").join("bin"),
+                    root.join("mingw64").join("bin"),
+                    root.join("etc"),
+                ] {
+                    push(extra.to_string_lossy().into_owned());
+                }
+            }
         }
         return out;
     }

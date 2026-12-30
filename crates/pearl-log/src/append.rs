@@ -99,6 +99,12 @@ impl Store {
         self.task = task;
     }
 
+    /// Work from now on belongs to this attempt of the row. The runner raises
+    /// it on a retry so replay can leave the earlier attempt behind.
+    pub fn in_attempt(&mut self, attempt: u32) {
+        self.attempt = attempt;
+    }
+
     fn write(&mut self, mut entry: Entry) -> Result<u64> {
         if entry.topic.is_none()
             && !matches!(
@@ -108,6 +114,7 @@ impl Store {
         {
             entry.topic = self.topic.clone();
             entry.task = self.task.clone();
+            entry.attempt = self.attempt;
         }
         let mut journal = self
             .journal

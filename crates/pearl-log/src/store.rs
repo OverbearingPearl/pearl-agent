@@ -60,6 +60,9 @@ pub struct Store {
     /// by the view: an entry belongs to a task, and the task's place on the
     /// list decides which conversation reads it.
     pub(crate) task: Option<String>,
+    /// Which attempt of `task` the next entry belongs to. Stamped beside the
+    /// task so a retry can tell its fresh rounds from the ones before it.
+    pub(crate) attempt: u32,
     /// Held by every clone and released when the last one goes: the log's one
     /// writer, and the reason a default launch may restore the last list.
     _lease: Arc<Lease>,
@@ -90,6 +93,7 @@ impl Store {
             journal: Arc::new(Mutex::new(Journal { next_seq, file })),
             topic: None,
             task: None,
+            attempt: 0,
             _lease: lease,
         })
     }

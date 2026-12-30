@@ -179,12 +179,21 @@ fn find_bash() -> Option<String> {
     fn usable(path: &Path) -> bool {
         path.is_file() && !is_wsl_launcher(&path.to_string_lossy())
     }
+    // Windows MSYS2 cannot parse an extended `\\?\` program path: Git Bash
+    // prints "Skipping command-line ... not found" and stalls before exiting.
+    // `canonicalize` (through `paths::real`) adds that prefix, so strip it
+    // before the path is handed to CreateProcess.
+    fn plain_program(path: &str) -> String {
+        pearl_core::paths::display(path).into_owned()
+    }
     if let Ok(named) = std::env::var("PEARL_BASH") {
-        return usable(Path::new(&named)).then_some(named);
+        return usable(Path::new(&named)).then(|| plain_program(&named));
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(hit) = which("git") {
-        let location = pearl_core::paths::real(Path::new(&hit));
+        let located = pearl_core::paths::real(Path::new(&hit));
+        let located = pearl_core::paths::display(&located.to_string_lossy()).into_owned();
+        let location = PathBuf::from(located);
         if let Some(parent) = location.parent() {
             if let Some(root) = parent.parent() {
                 candidates.push(root.join("bin").join("bash.exe"));
@@ -210,10 +219,12 @@ fn find_bash() -> Option<String> {
     }
     for candidate in candidates {
         if usable(&candidate) {
-            return Some(candidate.to_string_lossy().into_owned());
+            return Some(plain_program(&candidate.to_string_lossy()));
         }
     }
-    which("bash").filter(|found| !is_wsl_launcher(found))
+    which("bash")
+        .filter(|found| !is_wsl_launcher(found))
+        .map(|found| plain_program(&found))
 }
 
 #[cfg(target_os = "windows")]
@@ -224,7 +235,7 @@ fn which(name: &str) -> Option<String> {
         for suffix in suffixes {
             let candidate = dir.join(format!("{name}{suffix}"));
             if candidate.is_file() {
-                return Some(candidate.to_string_lossy().into_owned());
+                return Some(pearl_core::paths::display(&candidate.to_string_lossy()).into_owned());
             }
         }
     }
@@ -1468,6 +1479,17 @@ fn err(e: pearl_tools::ToolError) -> ToolOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn find_bash_never_returns_an_msys_unreadable_extended_path() {
+        if let Some(found) = find_bash() {
+            assert!(
+                !found.starts_with(r"\\?\"),
+                "MSYS2 cannot execute an extended program path: {found}"
+            );
+        }
+    }
 
     #[test]
     fn truncate_middle_keeps_head_and_tail() {

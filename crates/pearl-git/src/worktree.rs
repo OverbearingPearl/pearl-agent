@@ -1286,13 +1286,16 @@ fn registered_worktrees(repo: &Path) -> Option<Vec<(PathBuf, Option<String>)>> {
 /// elsewhere, and checkouts that do not belong to `repo`. It never forces a
 /// removal and never deletes an unmerged branch.
 pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Result<bool> {
-    let repo = crate::paths::real(repo);
+    let repo = PathBuf::from(
+        crate::paths::display(&crate::paths::real(repo).to_string_lossy()).into_owned(),
+    );
     if branch.trim().is_empty() {
         return Ok(false);
     }
     let requested_present = !path.as_os_str().is_empty() && path.exists();
     let requested = if requested_present {
-        crate::paths::real(path)
+        let real = crate::paths::real(path);
+        PathBuf::from(crate::paths::display(&real.to_string_lossy()).into_owned())
     } else {
         path.to_path_buf()
     };
@@ -1370,7 +1373,13 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
         return Ok(false);
     }
 
-    let path_text = path.to_string_lossy().to_string();
+    // A worktree whose superproject has submodules cannot be removed until
+    // the submodule worktrees inside it are gone. Do that first, and refuse
+    // when one is dirty so no work is discarded.
+    if !crate::submodule::release_worktree(&repo, &path)? {
+        return Ok(false);
+    }
+    let path_text = crate::paths::display(&path.to_string_lossy()).into_owned();
     let removed = git(&repo, &["worktree", "remove", &path_text])?;
     if !removed.status.success() {
         return Ok(false);
@@ -1403,7 +1412,9 @@ fn branch_is_integrated(repo: &Path, branch_ref: &str) -> io::Result<bool> {
 /// sibling of the repository named `.pearl-line-<repo>-<slug>`, so it is never
 /// tracked by the repository itself.
 pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io::Result<PathBuf> {
-    let repo = std::fs::canonicalize(repo)?;
+    let repo = PathBuf::from(
+        crate::paths::display(&std::fs::canonicalize(repo)?.to_string_lossy()).into_owned(),
+    );
     let name = repo
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1414,6 +1425,7 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
         .join(format!(".pearl-line-{name}-{slug}"));
     if path.exists() {
         if line_checkout_ready(&repo, &path, branch) {
+            let _ = crate::submodule::materialize_worktree(&repo, &path);
             return Ok(path);
         }
         let why = if is_checkout(&path) {
@@ -1442,7 +1454,7 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
             return Err(failed("cannot clear the vanished line worktree", &pruned));
         }
     }
-    let path_text = path.to_string_lossy().to_string();
+    let path_text = crate::paths::display(&path.to_string_lossy()).into_owned();
     let exists = branch_ref_exists(&repo, branch)?;
     let out = if exists {
         git(&repo, &["worktree", "add", "-q", &path_text, branch])?
@@ -1456,6 +1468,11 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
     if !out.status.success() {
         return Err(failed("cannot create the line's worktree", &out));
     }
+    // A linked worktree starts with its submodule directories empty. Give the
+    // line the same complete tree the main checkout has, using the local
+    // submodule repositories already on disk. Best-effort: a superproject
+    // whose own submodules were never initialized still gets its worktree.
+    let _ = crate::submodule::materialize_worktree(&repo, &path);
     Ok(path)
 }
 

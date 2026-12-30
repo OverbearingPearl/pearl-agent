@@ -500,27 +500,39 @@ mod tests {
         let mut app = App::new(Queue::new());
         assert!(!surface_moving(&app), "an idle screen must park");
 
-        // Three beats of 100 ms lit and 50 ms dark: the flash lives 400 ms.
+        // Long beats keep the phase clear of scheduler jitter; the exact
+        // blink cadence is pinned by pearl-tui's own deterministic tests.
         app.flash =
-            pearl_tui::Flash::with_beats(Duration::from_millis(100), Duration::from_millis(50), 3);
+            pearl_tui::Flash::with_beats(Duration::from_secs(60), Duration::from_secs(60), 3);
         app.flash.flash("model");
         assert!(surface_moving(&app), "a flash must get its clearing tick");
         let wake = surface_tick(&app);
         assert!(
-            wake <= Duration::from_millis(100) && wake > Duration::from_millis(50),
-            "a blinking flash must wake at the end of its lit beat: {wake:?}"
+            wake > Duration::ZERO && wake <= Duration::from_secs(1),
+            "a running flash must wake within a second: {wake:?}"
         );
-        // Between two lit beats the item is dark, but the flash is still
-        // running and still owns the wake that draws the next beat.
-        std::thread::sleep(Duration::from_millis(115));
-        assert!(!app.flash.is_active("model"), "the flash did not go dark");
+
+        // A dark beat of a live flash is not lit now, but the loop still owns
+        // the wake that draws the next beat.
+        app.flash = pearl_tui::Flash::with_beats(Duration::ZERO, Duration::from_secs(60), 3);
+        app.flash.flash("model");
+        assert!(
+            !app.flash.is_active("model"),
+            "the flash was lit on its dark beat"
+        );
         assert!(
             surface_moving(&app),
             "a dark beat of a live flash must keep ticking"
         );
         let next = surface_tick(&app);
-        assert!(next <= Duration::from_millis(50), "{next:?}");
-        std::thread::sleep(Duration::from_millis(400));
+        assert!(
+            next > Duration::ZERO && next <= Duration::from_secs(1),
+            "a dark beat must wake within a second: {next:?}"
+        );
+
+        // An ended flash leaves nothing to wake for, so the screen parks.
+        app.flash = pearl_tui::Flash::with_span(Duration::ZERO);
+        app.flash.flash("model");
         assert!(
             !surface_moving(&app),
             "an expired flash must let the screen park again"

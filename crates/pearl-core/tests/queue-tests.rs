@@ -129,6 +129,29 @@ fn given_failed_task_when_retry_then_back_to_queued(running: (Queue, pearl_core:
 }
 
 #[rstest]
+fn given_a_failed_task_when_retried_then_the_attempt_advances_and_survives_a_snapshot(
+    running: (Queue, pearl_core::NodeId),
+) {
+    let (q, id) = running;
+    q.fail(id, "boom").unwrap();
+    assert_eq!(q.get(id).unwrap().attempt, 0);
+    q.retry(id).unwrap();
+    assert_eq!(q.get(id).unwrap().attempt, 1);
+    q.start(id).unwrap();
+    q.fail(id, "boom again").unwrap();
+    q.retry(id).unwrap();
+    assert_eq!(q.get(id).unwrap().attempt, 2);
+
+    let restored = Queue::new();
+    restored.restore(&q.snapshot()).unwrap();
+    assert_eq!(
+        restored.get(id).unwrap().attempt,
+        2,
+        "a restart forgot which retry attempt the row was on"
+    );
+}
+
+#[rstest]
 fn given_queued_task_when_steer_then_pending_steering_accepted(
     running: (Queue, pearl_core::NodeId),
 ) {

@@ -46,6 +46,108 @@ impl Provider for RecordingProvider {
     }
 }
 
+/// A provider that makes one tool call, then fails the row; the next request
+/// after a retry answers. It keeps every request so the story can inspect the
+/// retry's conversation.
+struct FailThenRetry {
+    calls: AtomicUsize,
+    asked: std::sync::Mutex<Vec<CompletionRequest>>,
+}
+
+impl Provider for FailThenRetry {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        match n {
+            0 => Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![ToolCall {
+                    id: "old-call".into(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "read".into(),
+                        arguments: r#"{"path":"old.txt"}"#.into(),
+                    },
+                }],
+                usage: Default::default(),
+            }),
+            1 => Err(ProviderError::Refused {
+                status: 400,
+                message: String::from("the first attempt ends here"),
+                kind: RefusalKind::Other,
+            }),
+            _ => Ok(Completion::text("fresh answer", "mock")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn given_a_failed_row_when_it_is_retried_then_the_old_rounds_are_not_replayed() {
+    use pearl_provider::Role;
+
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("old.txt"), "OLD-ATTEMPT-MARKER").unwrap();
+    let store = Store::open(dir.path().join("retry.jsonl")).unwrap();
+    let provider = FailThenRetry {
+        calls: AtomicUsize::new(0),
+        asked: std::sync::Mutex::new(Vec::new()),
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("start a clean retry");
+    a.run().await.unwrap();
+    assert_eq!(
+        a.queue.get(id).unwrap().state,
+        NodeState::Failed,
+        "the first attempt did not fail"
+    );
+    assert_eq!(
+        a.queue.get(id).unwrap().attempt,
+        0,
+        "a first run already counted as a retry"
+    );
+
+    a.queue.retry(id).unwrap();
+    assert_eq!(a.queue.get(id).unwrap().attempt, 1);
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+
+    let asked = a.provider().asked.lock().unwrap();
+    assert_eq!(asked.len(), 3, "the retry did not ask the provider once");
+    let retry = &asked[2];
+    let tasks: Vec<&str> = retry
+        .messages
+        .iter()
+        .filter(|message| message.role == Role::User)
+        .map(|message| message.content.as_str())
+        .collect();
+    assert_eq!(
+        tasks,
+        ["start a clean retry"],
+        "the retry replayed the old task or added it twice"
+    );
+    assert!(
+        retry
+            .messages
+            .iter()
+            .all(|message| message.role != Role::Tool),
+        "the retry replayed the old attempt's tool rounds"
+    );
+    assert!(
+        retry
+            .messages
+            .iter()
+            .all(|message| !message.content.contains("OLD-ATTEMPT-MARKER")),
+        "old tool output leaked into the fresh retry"
+    );
+}
+
 #[rstest]
 #[tokio::test]
 async fn given_a_queued_task_when_run_then_it_completes_and_persists() {

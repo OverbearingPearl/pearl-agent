@@ -1953,6 +1953,17 @@ impl Queue {
         self.tree().context_tasks(id)
     }
 
+    /// Every row's current attempt number, keyed by its id as the log writes
+    /// it. Replay drops an entry whose attempt is older than its row's current
+    /// one, so a retry starts with a clean conversation.
+    pub fn attempts(&self) -> std::collections::HashMap<String, u32> {
+        self.tree()
+            .nodes
+            .values()
+            .map(|node| (node.id.to_string(), node.attempt))
+            .collect()
+    }
+
     pub fn redirect(&self, id: NodeId, new_title: impl Into<String>) -> Result<Vec<Event>> {
         self.tree().redirect(id, new_title)
     }
@@ -3726,6 +3737,7 @@ impl Tree {
             return Err(Verb::Retry.wrong_state(id, state));
         }
         let n = self.node_mut(id)?;
+        n.attempt = n.attempt.saturating_add(1);
         n.error = None;
         n.result = None;
         n.held = false;

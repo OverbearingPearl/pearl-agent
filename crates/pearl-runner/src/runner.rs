@@ -419,9 +419,19 @@ impl<P: Provider + Sync> Runner<P> {
     pub(crate) fn seed_messages(&self, id: NodeId) -> Result<Vec<ChatMessage>, StoreError> {
         let owners = self.queue.owners();
         let allowed = self.queue.context_tasks(id);
-        let view = self
-            .store
-            .read_view_scoped(self.topic.as_deref(), &owners, Some(&allowed))?;
+        let mut view =
+            self.store
+                .read_view_scoped(self.topic.as_deref(), &owners, Some(&allowed))?;
+        // A retry starts a fresh attempt: the log keeps every earlier round for
+        // the record, but the next request must not replay them.
+        let attempts = self.queue.attempts();
+        view.retain(|entry| {
+            entry.task.as_deref().is_none_or(|task| {
+                attempts
+                    .get(task)
+                    .is_none_or(|attempt| entry.attempt == *attempt)
+            })
+        });
         let mut view = collapsed(view, &self.queue.handovers());
         // The system prompt is built fresh for each request from the normal-row
         // text, never read back from the log as a conversation turn.
@@ -1688,6 +1698,32 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
         }
+        // A superproject worktree starts with empty submodule directories when
+        // git creates it, and an older line may predate this materialization.
+        // Give the row a complete family tree before any tool is pointed at it.
+        // This is local worktree bookkeeping, not a clone, and is a no-op once
+        // the submodules are already there.
+        if workspace.is_none()
+            && let Some(held) = &line
+            && held.has_linked_worktree()
+            && !held.repo.is_empty()
+        {
+            let worktree = PathBuf::from(held.checkout());
+            let repo = PathBuf::from(&held.repo);
+            if worktree.is_dir()
+                && repo.is_dir()
+                && let Err(e) = pearl_git::submodule::materialize_worktree(&repo, &worktree)
+            {
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!(
+                        "git: could not materialize submodules in {}: {e}",
+                        worktree.display()
+                    ),
+                );
+            }
+        }
         let row_root = workspace
             .map(PathBuf::from)
             .or_else(|| {
@@ -1720,18 +1756,20 @@ impl<P: Provider + Sync> Runner<P> {
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
-        let (title, steering): (String, Vec<String>) = self
+        let (title, steering, attempt): (String, Vec<String>, u32) = self
             .queue
             .get(id)
             .map(|n| {
                 (
                     n.title.clone(),
                     n.steering.iter().map(|s| s.text.clone()).collect(),
+                    n.attempt,
                 )
             })
             .unwrap_or_default();
 
         self.queue.start(id)?;
+        self.store.in_attempt(attempt);
         for s in steering {
             self.store.append(EntryRole::User, s)?;
         }

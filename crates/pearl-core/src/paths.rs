@@ -244,6 +244,7 @@ mod tests {
         assert_eq!(parts("/"), Vec::<String>::new());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn unix_relative_keys_keep_case_and_backslashes_distinct() {
         assert_eq!(relative("Crates/a"), "Crates/a");
@@ -256,7 +257,7 @@ mod tests {
         assert_eq!(relative("Vendor\\Sub\\x.rs"), "vendor/sub/x.rs");
         assert_eq!(relative(r"\\?\C:\Work\Src\Main.rs"), "c:/work/src/main.rs");
         assert_eq!(
-            parts(r"\?\C:\Work\Src\Main.rs"),
+            parts(r"\\?\C:\Work\Src\Main.rs"),
             ["c:", "work", "src", "main.rs"]
         );
     }
