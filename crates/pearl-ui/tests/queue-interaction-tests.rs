@@ -2329,14 +2329,13 @@ fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
     app.handle_key(key(KeyCode::Char('a')));
     typed_enter(&mut app, "parallel work");
 
-    // The row names no line, so the cursor's line is the default baseline,
-    // and a baseline takes no human row: the task gets a workline forked
-    // from it instead of landing on the running row's line.
+    // The row names no line, so the cursor's line is the default baseline:
+    // the task joins it and no line is forked.
     let lines = app.queue.lines();
     assert_eq!(
         lines.len(),
-        2,
-        "a task with no explicit line landed on the baseline: {lines:?}"
+        1,
+        "a task with no explicit line forked a line: {lines:?}"
     );
     let placed = app
         .queue
@@ -2345,14 +2344,10 @@ fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
         .find(|node| node.title == "parallel work")
         .expect("second row");
     let line = app.queue.line_of(placed.id).expect("row has no line");
-    assert_ne!(
+    assert_eq!(
         line,
         app.queue.default_line(),
-        "the task joined the baseline anyway"
-    );
-    assert!(
-        app.queue.line(line).is_some_and(|held| held.is_workline()),
-        "the task did not get a workline"
+        "the task left the baseline under the cursor"
     );
 }
 
@@ -2784,14 +2779,13 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         .into_iter()
         .find(|n| n.title == "fix tokenizer tests")
         .expect("first row");
-    // The cursor stood on the superproject's baseline, which takes no human
-    // row: the row got a workline of its own there, and was not routed to the
-    // submodule line the repo spelling happens to match.
+    // The cursor stood on the superproject's baseline: the row joins it, and
+    // is not routed to the submodule line the repo spelling happens to match.
     let first_line = app.queue.line_of(first.id).expect("first row has no line");
-    assert_ne!(
+    assert_eq!(
         first_line,
         app.queue.default_line(),
-        "the surface left a typed row on the superproject baseline"
+        "the surface left the superproject baseline under the cursor"
     );
     assert_ne!(
         first_line, existing,
@@ -2807,25 +2801,14 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         .into_iter()
         .find(|n| n.title == "more tokenizer work")
         .expect("second row");
-    // The submodule's line is a baseline of its own repository, and a
-    // baseline takes no human row either: the second task forks a workline
-    // under the same repository instead of joining the baseline.
+    // The submodule's line is under the cursor: the second task joins it.
     let second_line = app
         .queue
         .line_of(second.id)
         .expect("second row has no line");
-    assert_ne!(
-        second_line, existing,
-        "the second row joined the submodule baseline"
-    );
-    let held = app.queue.line(second_line).expect("second row's line");
-    assert!(
-        held.is_workline(),
-        "the second row did not get a workline of its own: {held:?}"
-    );
     assert_eq!(
-        held.repo, existing_repo,
-        "the second row's workline left the submodule's repository"
+        second_line, existing,
+        "the second row left the submodule line under the cursor"
     );
     let after: Vec<String> = app.queue.lines().into_iter().map(|l| l.name).collect();
     assert_eq!(

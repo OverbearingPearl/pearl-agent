@@ -1502,9 +1502,6 @@ impl App {
         let mut text = drop_leading_blank_lines(input.draft.into_text());
         let mut early: Vec<pearl_image::ImageRef> = Vec::new();
         let mut landed: Option<NodeId> = None;
-        // The workline a typed task had to fork because the draft named a
-        // baseline: kept so the notice can name the line it went to.
-        let mut forked: Option<(NodeId, String, String, String)> = None;
         match kind {
             InputKind::Append | InputKind::InsertNow | InputKind::Oneshot => {
                 let append = !matches!(kind, InputKind::InsertNow);
@@ -1531,30 +1528,12 @@ impl App {
                 // resting on a row of a running line named that line on
                 // purpose. A superproject row that turns out to touch a
                 // submodule is moved by the runner, which knows the rails;
-                // the surface never quietly retargets the words.
-                // The baseline hosts PEARL's own dispatch rows: a row the
-                // human writes is work of its own, so it lands on a freshly
-                // forked workline standing where the baseline stands. The
-                // baseline is never the line a typed task joins.
+                // the surface never quietly retargets the words. The baseline
+                // is no exception: a typed task joins the line under the
+                // cursor, and `L` is the way to ask for a new workline.
                 let target = opened_on.or_else(|| self.target_line());
-                // Blank words never fork anything: the queue refuses an empty
-                // task, and a refusal must not leave a line behind. A baseline
-                // with no repository is the unbound launch line of a queue
-                // that has never been told where it stands -- there is no
-                // branch to fork from, so the row stays where it was typed.
-                let words = !text.trim().is_empty();
-                let on_baseline = target
-                    .and_then(|id| self.queue.line(id))
-                    .filter(|line| words && line.is_baseline() && !line.repo.is_empty());
                 let mut request = Request::task(text);
-                request.line = match on_baseline {
-                    Some(line) => {
-                        let (id, name, branch, base) = self.fork_line(&line, ForkAt::Start);
-                        forked = Some((id, name, branch, base));
-                        Some(id)
-                    }
-                    None => target,
-                };
+                request.line = target;
                 if matches!(kind, InputKind::Oneshot) {
                     request.oneshot = Some(self.oneshot_spec());
                 }
@@ -1567,15 +1546,6 @@ impl App {
                         Position::Now
                     },
                 );
-                if landed.is_some()
-                    && let Some((id, name, branch, base)) = forked
-                {
-                    let from = fork_base_note(&base);
-                    self.flash.flash(format!("line:{id}"));
-                    self.note_after(&format!(
-                        "the baseline keeps PEARL's dispatch rows: created line:{name} · branch ⎇ {branch}{from} · wt pending (first run)"
-                    ));
-                }
             }
             InputKind::Steer(id) => {
                 let outcome = self.queue.steer(id, text.clone());
