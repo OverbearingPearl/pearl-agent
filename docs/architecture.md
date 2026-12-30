@@ -792,6 +792,10 @@ asks no human, dispatches nothing and opens no row except its merge back to the
 baseline (ADR 186). Its only ceilings are the typed round, fresh-token and
 spend limits, all starting at `∞`; a
 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel with return code 0 completes it.
+A oneshot model picked from a candidate carries that candidate's endpoint with
+the row: the model and the server travel as one choice, so a model from one
+candidate is never sent to another candidate's endpoint when the status bar
+moves.
 
 Dispatch continuations are the one automatic row a line still opens: when every
 member of a dispatch batch has settled, the origin line opens one continuation

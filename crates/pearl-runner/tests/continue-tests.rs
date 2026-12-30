@@ -283,3 +283,70 @@ async fn given_a_normal_row_when_it_answers_then_no_continuation_row_opens() {
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
     assert_eq!(a.queue.len(), 1, "a normal answer opened another row");
 }
+
+/// A provider that records the endpoint the request is scoped to and then
+/// submits through the sentinel, so the story can tell which server a oneshot
+/// row asked.
+struct RecordsEndpoint {
+    seen: Mutex<Vec<String>>,
+    calls: AtomicUsize,
+}
+
+impl Provider for RecordsEndpoint {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(pearl_runner::endpoint_or(String::from("default")));
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: format!("call-{n}"),
+                kind: "function".into(),
+                function: Function {
+                    name: "bash".into(),
+                    arguments: format!(
+                        "{{\"command\":\"printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\\\nthe answer\\\\n'\"}}"
+                    ),
+                },
+            }],
+            usage: Default::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_a_oneshot_row_with_its_own_endpoint_when_it_asks_then_the_request_is_scoped_to_it() {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        RecordsEndpoint {
+            seen: Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        },
+    );
+    let dubai = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            model: Some(String::from("deepseek-v4.1-flash-1214")),
+            endpoint: Some(String::from(dubai)),
+            ..Oneshot::default()
+        },
+    );
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let seen = a.provider().seen.lock().unwrap();
+    assert_eq!(
+        seen.as_slice(),
+        [String::from(dubai)],
+        "the oneshot row's request was not routed to its own endpoint"
+    );
+}

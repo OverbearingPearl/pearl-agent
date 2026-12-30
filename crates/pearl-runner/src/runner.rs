@@ -98,6 +98,36 @@ const REQUEST_TIMEOUT_SECS: u64 = 300;
 /// retry is 200ms
 /// and doubles on each attempt.
 const RETRY_DELAYS_MS: [u64; 4] = [200, 400, 800, 1_600];
+
+tokio::task_local! {
+    /// The endpoint a row in flight names, when it names one of its own.
+    /// The provider's endpoint closure reads this through [`endpoint_or`].
+    static ROW_ENDPOINT: String;
+}
+
+/// The endpoint a row in flight names, else `default`.
+///
+/// The production provider is one handle shared by every lane, and its
+/// endpoint closure takes no arguments. A oneshot row carries its model's
+/// endpoint on the row; scoping that endpoint around the request lets the
+/// closure route this request to the server the model belongs to, without
+/// touching another lane's request or the status bar's chosen candidate.
+pub fn endpoint_or(default: String) -> String {
+    ROW_ENDPOINT
+        .try_with(|endpoint| endpoint.clone())
+        .unwrap_or(default)
+}
+
+/// Run `work` with the row's endpoint in scope, when it has one.
+pub(crate) async fn with_endpoint<F: std::future::Future>(
+    endpoint: Option<String>,
+    work: F,
+) -> F::Output {
+    match endpoint {
+        Some(endpoint) => ROW_ENDPOINT.scope(endpoint, work).await,
+        None => work.await,
+    }
+}
 /// The normal row retries an empty response after this pause, at most twice.
 pub(crate) const EMPTY_REPLY_DELAY_MS: u64 = 200;
 /// The normal row's current `max_turns` safety cap, not a workflow.
@@ -471,11 +501,58 @@ impl<P: Provider + Sync> Runner<P> {
     /// window, lowered by any real ceiling the endpoint named.
     pub(crate) fn row_context_budget(&self) -> ContextBudget {
         let model = self.row_model();
-        let mut budget = self.settings.context_budget_for(&model);
+        let mut budget = match self.row_endpoint() {
+            Some(endpoint) => ContextBudget::for_window(
+                self.settings.context_window_for_endpoint(&model, &endpoint),
+            ),
+            None => self.settings.context_budget_for(&model),
+        };
         if let Some(learned) = self.learned_window {
             budget = ContextBudget::for_window(budget.window.min(learned));
         }
         budget
+    }
+
+    /// The endpoint the row in flight names, when it names one of its own.
+    ///
+    /// A row placed before endpoints travelled beside models carries a model
+    /// id alone. When that id names one candidate, that candidate's endpoint
+    /// is still the right server; an ambiguous id stays on the status bar.
+    pub(crate) fn row_endpoint(&self) -> Option<String> {
+        let oneshot = self.row_oneshot.as_ref()?;
+        if let Some(endpoint) = &oneshot.endpoint {
+            return Some(endpoint.clone());
+        }
+        let model = oneshot.model.as_deref()?;
+        let candidates = self.settings.candidates();
+        let mut matches = candidates.iter().filter(|c| c.model == model);
+        let first = matches.next()?;
+        if matches.next().is_none() {
+            Some(first.endpoint.clone())
+        } else {
+            None
+        }
+    }
+
+    /// The house that bills the row in flight: the row's own endpoint when it
+    /// names one, else the provider's live house.
+    pub(crate) fn row_house(&self) -> String {
+        match self.row_endpoint() {
+            Some(endpoint) => self.settings.house_for_endpoint(&endpoint),
+            None => self.provider.house(),
+        }
+    }
+
+    /// The dialect the row in flight speaks: the house of its own endpoint
+    /// when it names one, else the status bar's.
+    pub(crate) fn row_dialect(&self) -> pearl_settings::Dialect {
+        match self.row_endpoint() {
+            Some(endpoint) => {
+                let house = self.settings.house_for_endpoint(&endpoint);
+                self.settings.dialect_for_house(&house)
+            }
+            None => self.settings.dialect(),
+        }
     }
 
     /// The model a oneshot row names, else the one the status bar chose.
@@ -571,7 +648,7 @@ impl<P: Provider + Sync> Runner<P> {
         let cap = oneshot.spend?;
         let explicit_unit = oneshot.spend_unit.clone();
         let unit = explicit_unit.clone().unwrap_or_else(|| String::from("USD"));
-        let provider_house = self.provider.house();
+        let provider_house = self.row_house();
         let row_model = self.row_model();
         let cards = if explicit_unit.is_some() {
             self.price_cards().to_vec()
@@ -699,6 +776,7 @@ impl<P: Provider + Sync> Runner<P> {
         let began = std::time::Instant::now();
         let mut first: Option<std::time::Instant> = None;
         let mut thinking = String::new();
+        let endpoint = self.row_endpoint();
         let answer = {
             let mut on_delta = |delta: pearl_provider::Delta| {
                 if first.is_none() {
@@ -710,11 +788,15 @@ impl<P: Provider + Sync> Runner<P> {
                     thinking.push_str(&text);
                 }
             };
-            tokio::time::timeout(
-                std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
-                self.provider.stream(request.clone(), &mut on_delta),
-            )
-            .await
+            let request = request.clone();
+            let work = async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
+                    self.provider.stream(request, &mut on_delta),
+                )
+                .await
+            };
+            with_endpoint(endpoint, work).await
         };
         let completed = match answer {
             Ok(result) => result,
@@ -767,7 +849,7 @@ impl<P: Provider + Sync> Runner<P> {
         // compaction look new.
         let fresh = billed.saturating_sub(cost.cached);
         let at = stamped_now();
-        let house = self.provider.house();
+        let house = self.row_house();
         let bill = pearl_cost::Bill::reading(cost, fresh, note).at(at);
         let mut bill = bill.model(asked_model);
         if !house.is_empty() {

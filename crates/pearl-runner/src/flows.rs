@@ -331,7 +331,7 @@ impl<P: Provider + Sync> Runner<P> {
             tools: specs.to_vec(),
             effort: self.row_effort(self.is_commit_handoff(id)),
             summary: None,
-            dialect: self.settings.dialect(),
+            dialect: self.row_dialect(),
             window: budget.window,
         };
         let began = Instant::now();
@@ -505,7 +505,7 @@ impl<P: Provider + Sync> Runner<P> {
                 tools: specs.clone(),
                 effort: self.row_effort(self.is_commit_handoff(id)),
                 summary: None,
-                dialect: self.settings.dialect(),
+                dialect: self.row_dialect(),
                 window: budget.window,
             };
             let began = Instant::now();
@@ -945,7 +945,7 @@ impl<P: Provider + Sync> Runner<P> {
                 tools: specs.clone(),
                 effort: self.row_effort(false),
                 summary: None,
-                dialect: self.settings.dialect(),
+                dialect: self.row_dialect(),
                 window: budget.window,
             };
             let began = Instant::now();
@@ -1152,7 +1152,7 @@ impl<P: Provider + Sync> Runner<P> {
             tools: specs.to_vec(),
             effort: self.row_effort(false),
             summary: None,
-            dialect: self.settings.dialect(),
+            dialect: self.row_dialect(),
             window: budget.window,
         };
         let began = Instant::now();
