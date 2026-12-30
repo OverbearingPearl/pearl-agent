@@ -242,6 +242,20 @@ pub struct Node {
     /// work may revisit a line an earlier round used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dispatch_lineage: Vec<NodeId>,
+    /// The row stopped before it ran to ask the human whether to dispatch it,
+    /// so the answer belongs to the question and not to a conversation. The
+    /// row is waiting with this set; `answer` records the reply and puts the
+    /// row back in the queue instead of resuming a round that never started.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dispatch_asked: bool,
+    /// What the human said to that question, read by the runner on the row's
+    /// next turn and cleared as it reads. `None` means no answer yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_reply: Option<String>,
+    /// The human said no to this row's dispatch question: run it on its own
+    /// line and do not ask again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dispatch_declined: bool,
     /// The row on another line whose answer this row was opened to carry: a
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
@@ -365,6 +379,9 @@ impl Node {
             dispatch_round: 0,
             dispatch_expected: 0,
             dispatch_lineage: Vec::new(),
+            dispatch_asked: false,
+            dispatch_reply: None,
+            dispatch_declined: false,
             oneshot: None,
             carried_from: None,
             carried_rev: None,

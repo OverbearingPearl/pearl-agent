@@ -86,7 +86,10 @@ pearl-chat "summarize this repo"
   workline) reaches only submodule baselines of its own repository, so a task
   naming submodules is moved or fanned out by the runner onto those baselines,
   sibling submodule baselines never dispatch to each other, and every target is
-  a baseline. When those rows settle the line that dispatched opens one continuation that
+  a baseline. A launch with a surface asks first: the row stops and names every
+  line it would go to, and only `y` moves or fans it out; a draft that would be
+  split by its own shape opens a card listing the rows, and only `Enter` places
+  them (ADR 235). When those rows settle the line that dispatched opens one continuation that
   reviews their answers; a dispatch batch member never opens a row of its own
   (ADR 189). Normal task rows (`a`/`i`) currently follow FreeHand's loop: its system
   prompt (with the real tool list and bounded-inspection guidance, and the runtime

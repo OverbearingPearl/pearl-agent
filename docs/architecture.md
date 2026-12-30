@@ -190,9 +190,21 @@ A typed draft whose own structure names several tasks -- one instruction per
 line or list item, semicolons, or explicit "then/also" joins -- lands as one
 row per task on the line the draft named. The split is read locally from the
 text, never from a model round, and keeps the children in the author's order
-(ADR 232). Fenced code, wrapped prose and staged pictures stay one row.
+(ADR 232). Fenced code, wrapped prose and staged pictures stay one row. A
+split read off the draft's *shape* -- several lines that each read as an
+instruction, a marked list, a dropped lead-in -- is a guess about intent, so
+the surface opens a split card listing the rows it would make (numbered and cut
+to the card's width with `…`) and places nothing until the human presses
+`Enter`; `Esc` keeps the draft whole as one row (ADR 235). A separator the
+author typed is acted on directly.
 
-A row whose text names another line is auto-dispatched. Routing is free in
+A row whose text names another line is auto-dispatched when there is nobody to
+ask. A launch with a surface attached asks first: the row stops in `AwaitingInput`
+with a question naming every line it would go to, and only a `y` answer moves or
+fans it out; any other answer keeps it on its own line and the refusal is
+remembered, so the row is asked once (ADR 235). The question is a dispatch
+question, not a conversation: no round has started, so the answer decides where
+the row runs rather than steering a turn. Routing is free in
 every direction -- baseline to baseline, superproject to submodule and back,
 sibling to sibling, cross-repository, and workline to baseline -- with one
 structural restriction: a dispatch never lands on a workline, because a

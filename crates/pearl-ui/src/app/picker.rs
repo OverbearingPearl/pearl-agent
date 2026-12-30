@@ -216,9 +216,17 @@ impl App {
                 lines
             }
             Pick::Oneshot => self.oneshot_rows(),
+            Pick::Split => self
+                .pending_split
+                .as_ref()
+                .map(|split| split.tasks.clone())
+                .unwrap_or_default(),
         }
     }
 
+    /// The rows of the split card: the tasks the draft would become, numbered
+    /// by the picker like any list. Each is one future row's whole text.
+    ///
     /// The rows of the oneshot page: the readings a oneshot row carries, each
     /// beside the value it would take, and the action row that writes the
     /// task. The context window is a fact about the chosen model and has no
@@ -489,14 +497,69 @@ impl App {
                     .unwrap_or(0)
             }
             Pick::Oneshot => 0,
+            // A split card opens on its first row: that row is the draft's
+            // first task, so Enter there is the same yes as Enter anywhere.
+            Pick::Split => 0,
         }
     }
 
     /// Open the values of one setting, on the value already in force.
     pub(super) fn open_picker(&mut self, kind: Pick) {
+        // A split card belongs to the draft that asked it. Opening any other
+        // page drops a card left standing rather than leaving the draft to
+        // land somewhere the human never answered on.
+        if kind != Pick::Split && self.pending_split.is_some() {
+            self.decline_split();
+        }
         self.pick_kind = kind;
         self.picker = Some(self.picker_start());
         self.notice = None;
+    }
+
+    /// The human said no to a split: the draft lands whole, as one row, on the
+    /// line and in the place it was typed for.
+    pub(super) fn decline_split(&mut self) {
+        self.picker = None;
+        if let Some(split) = self.pending_split.take() {
+            self.place_pending_split(split, true);
+        }
+    }
+
+    /// Place the rows a split card promised -- or the whole draft, when the
+    /// human said no -- and keep any notice the draft carried in.
+    fn place_pending_split(&mut self, split: PendingSplit, as_one: bool) {
+        let PendingSplit {
+            kind,
+            line,
+            whole,
+            tasks,
+            readings,
+            position,
+            repeat,
+        } = split;
+        let verb = match kind {
+            InputKind::Append => "append",
+            InputKind::InsertNow => "insert",
+            _ => "oneshot",
+        };
+        let titles = if as_one { vec![whole] } else { tasks };
+        let requests: Vec<Request> = titles
+            .into_iter()
+            .map(|title| {
+                let mut request = Request::task(title);
+                request.line = line;
+                request.oneshot = readings.clone();
+                request
+            })
+            .collect();
+        if requests.len() == 1 {
+            let _ = self.place_in_view(verb, requests.into_iter().next().unwrap(), position);
+        } else {
+            let _ = self.place_tasks_in_view(verb, requests, position);
+        }
+        if let Some(said) = repeat {
+            self.note_after(&said);
+        }
     }
 
     /// Whether the line picker's row `row` names a line the human owns -- the
@@ -518,6 +581,11 @@ impl App {
             Pick::Lines => self.queue.line_count(),
             Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
             Pick::Oneshot => 5 + usize::from(self.oneshot_cost_known()),
+            Pick::Split => self
+                .pending_split
+                .as_ref()
+                .map(|split| split.tasks.len())
+                .unwrap_or(0),
         }
     }
 
@@ -556,7 +624,32 @@ impl App {
         let bare = !ctrl && !alt;
         let ctrl_only = ctrl && !alt;
         let style = self.settings.keys();
-        if style == Keys::Emacs && ctrl_only && key.code == KeyCode::Char('g') {
+        let emacs_close = style == Keys::Emacs && ctrl_only && key.code == KeyCode::Char('g');
+        // A split card is a yes/no about rows the draft would become, not a
+        // list to choose from: no row can be picked out of it, so every key
+        // but the two answers is ignored. `no` keeps the whole draft as one
+        // row, which is what the human typed before the card appeared. The
+        // card is closed before the list's own close key, so closing it never
+        // drops the draft the card belongs to.
+        if self.pick_kind == Pick::Split && self.pending_split.is_some() {
+            if emacs_close {
+                self.decline_split();
+                return;
+            }
+            match key.code {
+                KeyCode::Enter if bare => {
+                    if let Some(split) = self.pending_split.take() {
+                        self.picker = None;
+                        self.place_pending_split(split, false);
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') if bare => self.decline_split(),
+                KeyCode::Char('n') | KeyCode::Char('N') if bare => self.decline_split(),
+                _ => {}
+            }
+            return;
+        }
+        if emacs_close {
             self.picker = None;
             return;
         }
@@ -715,6 +808,12 @@ impl App {
                     Some(endpoint) => self.open_model_stage(row, endpoint.clone()),
                     None => self.open_endpoint_stage(row),
                 };
+            }
+            Pick::Split => {
+                if let Some(split) = self.pending_split.take() {
+                    self.place_pending_split(split, false);
+                }
+                Ok(String::new())
             }
             Pick::Oneshot => {
                 let spend_row = self.oneshot_cost_known().then_some(4);
@@ -1534,11 +1633,18 @@ impl App {
                 let target = opened_on.or_else(|| self.target_line());
                 // A sentence that plainly names several commands becomes one
                 // row each before any model call. Pictures stay with a single
-                // row because they cannot be split between children.
-                let tasks = if pictures.is_empty() && !text.trim().is_empty() {
-                    pearl_core::split_tasks(&text)
+                // row because they cannot be split between children. A split
+                // the splitter *read off the shape* of the draft -- several
+                // lines, a list -- is a guess about intent, so the human sees
+                // the rows it would make and says yes before a row is placed;
+                // a separator they typed themselves is acted on.
+                let split = if pictures.is_empty() && !text.trim().is_empty() {
+                    pearl_core::split_draft(&text)
                 } else {
-                    vec![text]
+                    pearl_core::Split {
+                        tasks: vec![text.clone()],
+                        guessed: false,
+                    }
                 };
                 let readings = matches!(kind, InputKind::Oneshot).then(|| self.oneshot_spec());
                 let position = if append {
@@ -1546,6 +1652,22 @@ impl App {
                 } else {
                     Position::Now
                 };
+                if split.guessed && split.tasks.len() > 1 {
+                    self.pending_split = Some(PendingSplit {
+                        kind,
+                        line: target,
+                        whole: text,
+                        tasks: split.tasks,
+                        readings,
+                        position,
+                        repeat: repeat_notice,
+                    });
+                    self.pick_kind = Pick::Split;
+                    self.picker = Some(0);
+                    self.notice = None;
+                    return;
+                }
+                let tasks = split.tasks;
                 let requests: Vec<Request> = tasks
                     .into_iter()
                     .map(|title| {

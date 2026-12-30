@@ -16,6 +16,9 @@ Accepted. Amends
 and [200](0200-make-an-aggressive-chain-budget-aware-and-keep-it-moving.md).
 Dispatch is now free in every direction except onto a workline, and the
 safety comes from structural provenance rather than numeric caps. Amended by
+[236](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md):
+a launch with a surface asks the human before dispatching, and only `y`
+moves the row. Amended by
 [202](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md):
 a no-progress row records its failed concrete actions so a continuation left as
 an offer does not re-run them.

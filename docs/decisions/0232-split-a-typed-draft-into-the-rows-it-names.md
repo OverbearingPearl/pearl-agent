@@ -4,7 +4,10 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted
+Accepted. Amended by
+[236](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md): a
+split read off the draft's shape is shown to the human before a row is placed,
+and only a separator the author typed is acted on directly.
 
 ## Context
 

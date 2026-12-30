@@ -235,6 +235,10 @@ enum RowStep {
     /// The row did not run: a resolve row was opened ahead of it and runs
     /// first. Nothing on the row settled, so it is not measured.
     Deferred(NodeId),
+    /// The row has not run: it has stopped to ask the human whether to
+    /// dispatch it, and stays queued behind the answer. Nothing settled, so
+    /// nothing is measured.
+    Asked(NodeId),
 }
 
 impl<P: Provider + Sync> Runner<P> {
@@ -1058,6 +1062,7 @@ impl<P: Provider + Sync> Runner<P> {
                 Ok(Some(id))
             }
             RowStep::Deferred(row) => Ok(Some(row)),
+            RowStep::Asked(row) => Ok(Some(row)),
         }
     }
 
@@ -1566,6 +1571,50 @@ impl<P: Provider + Sync> Runner<P> {
                         names.join(", ")
                     ),
                 );
+            }
+            // A dispatch the row's own words ask for is a move of the human's
+            // work off the line they typed it on, so a human at the surface is
+            // asked first and the row waits on the answer. Only the two
+            // answers move anything: `y` dispatches, anything else leaves the
+            // row on its own line and never asks again. A launch with no
+            // surface has nobody to answer, so it keeps auto-dispatching.
+            if origin_work.is_none() && !targets.is_empty() {
+                let replied = self.queue.take_dispatch_reply(id);
+                let declined = self
+                    .queue
+                    .get(id)
+                    .is_some_and(|node| node.dispatch_declined);
+                let at_surface = self.surface.is_some();
+                let yes = match (&replied, declined, at_surface) {
+                    (_, true, _) => false,
+                    (Some(reply), _, _) => answers_yes(reply),
+                    (None, _, true) => {
+                        let names: Vec<&str> =
+                            targets.iter().map(|(_, name)| name.as_str()).collect();
+                        let question = dispatch_question(&names, targets.len());
+                        let _ = self.queue.ask_dispatch(id, question);
+                        return Ok(RowStep::Asked(id));
+                    }
+                    (None, _, false) => true,
+                };
+                if !yes {
+                    let names: Vec<&str> = targets.iter().map(|(_, name)| name.as_str()).collect();
+                    if !declined {
+                        self.queue.decline_dispatch(id);
+                    }
+                    let notice = match &replied {
+                        Some(_) => format!(
+                            "git: the human kept this row on its line instead of dispatching to {}",
+                            names.join(", ")
+                        ),
+                        None => format!(
+                            "git: stayed on its own line instead of dispatching to {}",
+                            names.join(", ")
+                        ),
+                    };
+                    let _ = self.queue.notice_topic(id, 0, notice);
+                    targets.clear();
+                }
             }
             if origin_work.is_none() && targets.len() >= 2 {
                 let group = NodeId::new();
@@ -2362,6 +2411,37 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
 }
 
 /// The last name of a path, for a note that has no room for the whole of it.
+/// The question a row stops on before its work is moved to other lines. It
+/// names every line the row would go to, so the human answers about the lines
+/// they would actually get rather than about `yes`.
+fn dispatch_question(names: &[&str], count: usize) -> String {
+    let which = names
+        .iter()
+        .map(|name| format!("line:{name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if count >= 2 {
+        format!(
+            "dispatch this row to {count} lines: {which}?\ny keeps it and splits the row onto them, n runs it on its own line"
+        )
+    } else {
+        format!(
+            "dispatch this row to {which}?\ny keeps it and moves the row there, n runs it on its own line"
+        )
+    }
+}
+
+/// Whether an answer to a dispatch question is a yes. The question promises
+/// `y` and `n`, and a human who types the Chinese `是`/`好`/`对` or `no` means
+/// the same thing, so the words for both are read the same way.
+fn answers_yes(reply: &str) -> bool {
+    let said = reply.trim().to_ascii_lowercase();
+    matches!(
+        said.as_str(),
+        "y" | "yes" | "是" | "好" | "好的" | "对" | "可以"
+    )
+}
+
 fn last_name(path: &str) -> String {
     #[cfg(windows)]
     {

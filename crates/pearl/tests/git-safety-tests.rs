@@ -164,6 +164,22 @@ fn runner<P: Provider + Send + Sync + 'static>(
         .with_tools(dir, Policy::WorkspaceWrite)
 }
 
+/// The same runner with a live surface attached: this is the launch a human is
+/// sitting at, the one that asks before dispatching.
+fn runner_at_surface<P: Provider + Send + Sync + 'static>(
+    queue: &Queue,
+    dir: &Path,
+    scripted: P,
+) -> Runner<P> {
+    let store = Store::open(dir.join("pearl-log.jsonl")).unwrap();
+    let surface: pearl_runner::SurfaceRead =
+        std::sync::Arc::new(|_part| Ok(String::from("the screen is up")));
+    Runner::new(queue.clone(), scripted, store, "mock")
+        .with_settings(Settings::new("mock"))
+        .with_tools(dir, Policy::WorkspaceWrite)
+        .with_surface(surface)
+}
+
 #[rstest]
 #[tokio::test]
 async fn given_unrelated_dirty_work_when_a_row_changes_nothing_then_no_commit_is_made() {
@@ -977,6 +993,113 @@ async fn given_a_task_naming_two_submodules_on_the_default_line_when_it_runs_the
     }
     names.sort();
     assert_eq!(names, vec!["parser".to_string(), "tokenizer".to_string()]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_human_at_the_surface_when_a_row_names_two_submodules_then_nothing_moves_until_they_say_yes()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner_at_surface(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("sync tokenizer with parser");
+    // The human is sitting at the surface, so the story drives the loop the
+    // way the surface does: take a step, answer any question the row is
+    // waiting on, and step again until the row settles.
+    let mut asked = String::new();
+    for _ in 0..20 {
+        if queue.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
+            asked = queue
+                .get(id)
+                .and_then(|n| n.question.clone())
+                .unwrap_or_default();
+            assert!(
+                asked.contains("line:tokenizer") && asked.contains("line:parser"),
+                "the question did not name the lines it would dispatch to: {asked:?}"
+            );
+            assert!(
+                queue
+                    .view()
+                    .into_iter()
+                    .all(|node| node.split_from.is_none()),
+                "a child row was placed before the human answered"
+            );
+            queue.answer(id, "y").unwrap();
+        }
+        if queue.get(id).map(|n| n.state) == Some(NodeState::Done) {
+            break;
+        }
+        runner.step().await.unwrap();
+    }
+    assert!(
+        asked.contains("dispatch this row to 2 lines"),
+        "the question did not say the row would be split: {asked:?}"
+    );
+    let children: Vec<_> = queue
+        .view()
+        .into_iter()
+        .filter(|node| node.split_from == Some(id))
+        .collect();
+    assert_eq!(
+        children.len(),
+        2,
+        "the yes did not place one row per line: {children:?}"
+    );
+    assert!(
+        queue
+            .get(id)
+            .unwrap()
+            .result
+            .clone()
+            .unwrap_or_default()
+            .contains("split into 2 lines"),
+        "the parent did not report the split"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_human_at_the_surface_when_they_refuse_a_dispatch_then_the_row_runs_on_its_own_line()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner_at_surface(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("sync tokenizer with parser");
+    let mut asked = false;
+    for _ in 0..20 {
+        if queue.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
+            asked = true;
+            queue.answer(id, "n").unwrap();
+        }
+        if queue.get(id).map(|n| n.state) == Some(NodeState::Done) {
+            break;
+        }
+        runner.step().await.unwrap();
+    }
+    assert!(asked, "the runner never asked about the dispatch");
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        queue.line_of(id),
+        Some(queue.default_line()),
+        "a refused dispatch moved the row off its line"
+    );
+    assert_eq!(
+        queue
+            .view()
+            .into_iter()
+            .filter(|node| node.split_from == Some(id))
+            .count(),
+        0,
+        "a refused dispatch still opened child rows"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("kept this row on its line")),
+        "the row did not say the human refused the dispatch: {:?}",
+        row.notices
+    );
 }
 
 #[rstest]

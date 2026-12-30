@@ -5042,13 +5042,34 @@ fn a_typed_task_that_names_two_commands_lands_as_two_rows_in_order() {
 }
 
 #[rstest]
-fn a_marked_list_in_one_draft_lands_one_row_per_item() {
+fn a_marked_list_in_one_draft_lands_one_row_per_item_once_the_human_says_yes() {
     let mut app = App::new(default_queue());
     app.handle_key(key(KeyCode::Char('i')));
     app.mode = Mode::Input(Input::new(
         InputKind::InsertNow,
         "请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题",
     ));
+    app.handle_key(key(KeyCode::Enter));
+
+    // The list is the splitter's reading of the draft's shape, not a word the
+    // human typed, so the queue is untouched and the card shows the rows
+    // before anything is placed.
+    assert!(
+        app.queue.view().is_empty(),
+        "the rows landed before the human answered: {:?}",
+        app.queue.view()
+    );
+    let drawn = screen(&app, 100, 24);
+    assert!(
+        drawn.contains("split") && drawn.contains('1') && drawn.contains('2'),
+        "the card did not open on the rows it would make:\n{drawn}"
+    );
+    assert_eq!(
+        app.picker_rows(),
+        vec!["修 oneshot bug", "深挖 Windows 问题"],
+        "the card did not list the rows the split would make"
+    );
+
     app.handle_key(key(KeyCode::Enter));
 
     let titles: Vec<String> = app
@@ -5060,8 +5081,92 @@ fn a_marked_list_in_one_draft_lands_one_row_per_item() {
     assert_eq!(
         titles,
         vec!["修 oneshot bug", "深挖 Windows 问题"],
-        "the list did not land as two rows: {:?}",
+        "the list did not land as two rows after the yes: {:?}",
         app.notice
+    );
+}
+
+#[rstest]
+fn a_marked_list_whose_split_the_human_refuses_lands_as_one_row() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('i')));
+    app.mode = Mode::Input(Input::new(
+        InputKind::InsertNow,
+        "请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题",
+    ));
+    app.handle_key(key(KeyCode::Enter));
+    app.handle_key(key(KeyCode::Esc));
+
+    let titles: Vec<String> = app
+        .queue
+        .view()
+        .into_iter()
+        .map(|node| node.title)
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题"],
+        "a refused split did not keep the draft whole: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn a_split_card_closed_with_ctrl_g_keeps_the_draft_whole() {
+    let mut app = app_with_keys(Keys::Emacs, default_queue());
+    app.handle_key(key(KeyCode::Char('i')));
+    app.mode = Mode::Input(Input::new(
+        InputKind::InsertNow,
+        "请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题",
+    ));
+    app.handle_key(key(KeyCode::Enter));
+    assert!(app.pending_split.is_some(), "the split card did not open");
+    app.handle_key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+
+    assert!(
+        app.pending_split.is_none() && app.picker.is_none(),
+        "the card stayed open after C-g"
+    );
+    let titles: Vec<String> = app
+        .queue
+        .view()
+        .into_iter()
+        .map(|node| node.title)
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题"],
+        "closing the card with C-g lost or split the draft: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn a_split_card_cuts_a_long_task_to_the_screen_and_keeps_the_rows_in_line() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('a')));
+    let long =
+        "修 oneshot bug，这一句写得特别特别长，长到一行根本放不下，必须由卡片自己截断才算整齐";
+    let text = format!("请做两件事：\n1. {long}\n2. 深挖 Windows 问题");
+    app.mode = Mode::Input(Input::new(InputKind::Append, text));
+    app.handle_key(key(KeyCode::Enter));
+
+    let drawn = screen(&app, 60, 24);
+    assert!(
+        drawn.contains('…'),
+        "a row wider than the card was not cut with a mark:\n{drawn}"
+    );
+    assert_eq!(app.picker_rows().len(), 2, "the card lost one of the rows");
+    assert!(drawn.contains("split"), "the card did not open:\n{drawn}");
+    // Each row is cut to the card's own width, so the long one ends in the
+    // drop mark rather than running past the border.
+    let card = drawn
+        .lines()
+        .find(|line| line.trim_start().starts_with("│ 1"))
+        .unwrap_or_default();
+    assert!(
+        card.contains('…'),
+        "the long row was not cut inside the card: {card:?}"
     );
 }
 

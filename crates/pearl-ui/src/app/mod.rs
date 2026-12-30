@@ -750,6 +750,32 @@ pub enum Pick {
     /// The oneshot page: the readings a oneshot row carries. Lanes and the
     /// context window are not oneshot decisions and have no row here.
     Oneshot,
+    /// The card that shows the rows a draft would be split into and waits for
+    /// the human's yes. Its rows are the draft's own tasks.
+    Split,
+}
+
+/// A draft the splitter read as several tasks, waiting for the human to say
+/// yes. Nothing has been placed: the words, the line they were written for and
+/// the readings a oneshot carries stay here until the answer comes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSplit {
+    /// The act the draft was typed for, so a refusal places it exactly as one
+    /// row and a cancel can give the words back to the same prompt.
+    pub kind: InputKind,
+    /// The line the draft was opened on.
+    pub line: Option<NodeId>,
+    /// The draft as the human typed it, kept whole so a refusal places it
+    /// exactly as one row.
+    pub whole: String,
+    /// The rows the splitter would make of it.
+    pub tasks: Vec<String>,
+    /// The readings a oneshot row carries, so every child keeps them.
+    pub readings: Option<pearl_core::node::Oneshot>,
+    /// Where the first row lands.
+    pub position: Position,
+    /// A notice the draft carried in, to repeat after the rows land.
+    pub repeat: Option<String>,
 }
 
 /// Which lines the queue shows when several lines exist. The default line and
@@ -1272,6 +1298,9 @@ pub struct App {
     /// The oneshot ceiling being typed in place on its own row, when one is.
     /// Independent of the draft: closing the page drops it.
     pub oneshot_edit: Option<OneshotEdit>,
+    /// A draft the splitter read as several rows, waiting for a yes. The
+    /// card shows `tasks` and places nothing until the human answers.
+    pub pending_split: Option<PendingSplit>,
     /// How far the key screen is scrolled. It is taller than a terminal now
     /// that every key carries its sentence, so it scrolls like the rest.
     pub help_at: usize,
@@ -1555,6 +1584,7 @@ impl App {
             picker: None,
             pick_kind: Pick::Model,
             oneshot_edit: None,
+            pending_split: None,
             help_at: 0,
             help_page: std::cell::Cell::new(1),
             help_total: std::cell::Cell::new(0),
@@ -2886,6 +2916,13 @@ impl App {
     fn back_out(&mut self) {
         if self.picker.is_some() {
             self.oneshot_edit = None;
+            // A split card is the draft's answer, not a page over it: backing
+            // out says no and keeps the words as one row rather than dropping
+            // what the human typed.
+            if self.pending_split.is_some() {
+                self.decline_split();
+                return;
+            }
             self.picker = None;
             return;
         }

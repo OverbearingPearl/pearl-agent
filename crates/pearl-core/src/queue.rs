@@ -2019,8 +2019,29 @@ impl Queue {
         self.tree().ask(id, question)
     }
 
+    /// Stop a queued row to ask the human whether to dispatch it, and wait.
+    pub fn ask_dispatch(&self, id: NodeId, question: impl Into<String>) -> Result<Vec<Event>> {
+        self.tree().ask_dispatch(id, question)
+    }
+
     pub fn answer(&self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.tree().answer(id, text)
+    }
+
+    /// Record the reply to a dispatch question and queue the row again.
+    pub fn answer_dispatch(&self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
+        self.tree().answer_dispatch(id, text)
+    }
+
+    /// Take the reply a human gave to this row's dispatch question, if one is
+    /// waiting; the row is asked once and the reply is read once.
+    pub fn take_dispatch_reply(&self, id: NodeId) -> Option<String> {
+        self.tree().take_dispatch_reply(id)
+    }
+
+    /// Remember that the human said no to this row's dispatch question.
+    pub fn decline_dispatch(&self, id: NodeId) {
+        self.tree().decline_dispatch(id);
     }
 
     pub fn complete(&self, id: NodeId, result: impl Into<String>) -> Result<Vec<Event>> {
@@ -3651,8 +3672,74 @@ impl Tree {
         Ok(vec![self.set_state(id, NodeState::AwaitingInput)?])
     }
 
+    /// Stop a row that has not run to ask the human one question, and wait.
+    ///
+    /// The row keeps its place in the queue and its words; only the answer
+    /// decides what happens next. This is not a conversation the model is in:
+    /// the row has asked nothing yet, so the answer is a decision the runner
+    /// reads rather than a message the model reads. Nothing runs on the row
+    /// while it is `AwaitingInput`, so a dispatch question costs no round.
+    fn ask_dispatch(&mut self, id: NodeId, question: impl Into<String>) -> Result<Vec<Event>> {
+        let state = self.node(id)?.state;
+        if state != NodeState::Queued {
+            return Err(QueueError::WrongState {
+                id,
+                found: state,
+                expected: "a queued row",
+            });
+        }
+        {
+            let node = self.node_mut(id)?;
+            node.question = Some(question.into());
+            node.dispatch_asked = true;
+            node.dispatch_reply = None;
+        }
+        Ok(vec![self.set_state(id, NodeState::AwaitingInput)?])
+    }
+
+    /// Record what the human said to a dispatch question and let the row run
+    /// again: the runner reads the reply on the row's next turn and keeps
+    /// going. Unlike `answer`, nothing is steered into a conversation -- no
+    /// round has started yet, so there is no message for a turn to read.
+    fn answer_dispatch(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
+        self.expect(id, NodeState::AwaitingInput, "awaiting-input")?;
+        let text = text.into();
+        if text.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        {
+            let node = self.node_mut(id)?;
+            node.question = None;
+            node.dispatch_asked = false;
+            node.dispatch_reply = Some(text.trim().to_string());
+        }
+        Ok(vec![self.set_state(id, NodeState::Queued)?])
+    }
+
+    fn take_dispatch_reply(&mut self, id: NodeId) -> Option<String> {
+        let node = self.nodes.get_mut(&id)?;
+        let reply = node.dispatch_reply.take()?;
+        Self::mark_node_changed(node);
+        self.mark_list_changed();
+        Some(reply)
+    }
+
+    fn decline_dispatch(&mut self, id: NodeId) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.dispatch_declined = true;
+            Self::mark_node_changed(node);
+            self.mark_list_changed();
+        }
+    }
+
     fn answer(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::AwaitingInput, "awaiting-input")?;
+        // A row waiting on a dispatch question has held no conversation yet:
+        // its answer sends it back to the queue with the reply on the row,
+        // not into a turn's steering.
+        if self.node(id)?.dispatch_asked {
+            return self.answer_dispatch(id, text);
+        }
         let text = text.into();
         if text.trim().is_empty() {
             return Err(QueueError::Empty);

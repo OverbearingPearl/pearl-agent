@@ -669,6 +669,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             None => "new address",
         },
         Pick::Oneshot => "oneshot",
+        Pick::Split => "split",
     };
     let hint = match app.pick_kind {
         Pick::Model => format!("{motion} move  ⏎/1-9 pick  a add  e edit  d drop"),
@@ -683,6 +684,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             "{motion} move  {} change  ⏎ edit / write the task",
             app.change_motion()
         ),
+        Pick::Split => String::from("⏎ split  ⎋ keep as one row"),
     };
     let room = content.height.saturating_sub(2) as usize;
     let (start, end) = pearl_tui::window(total, at, room.max(1));
@@ -769,6 +771,11 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
         Some((_, edit)) => format!(
             "{}  ⏎ keep  {} cancel",
             edit.error.as_deref().unwrap_or("digits or ∞"),
+            app.close_label()
+        ),
+        None if app.pick_kind == Pick::Split => format!(
+            "{} row(s) from this draft  ⏎ split  {} keep as one row",
+            app.picker_rows().len(),
             app.close_label()
         ),
         None => app

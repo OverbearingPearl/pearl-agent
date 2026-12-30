@@ -60,7 +60,7 @@ pub mod queue;
 pub mod scheduler;
 pub mod split;
 
-pub use split::split_tasks;
+pub use split::{Split, split_draft, split_tasks};
 pub mod verb;
 
 /// The one mark that separates fields on every line the surface draws, from

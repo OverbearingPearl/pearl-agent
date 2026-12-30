@@ -15,22 +15,44 @@
 /// together in the last row, so a pasted book cannot flood the queue.
 pub const MAX_SPLIT_TASKS: usize = 8;
 
-/// Break `text` into the independent tasks its own punctuation and structure
-/// already separate. A text with no clear boundary comes back unchanged.
-pub fn split_tasks(text: &str) -> Vec<String> {
+/// What one draft breaks into, and how sure the reading is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Split {
+    /// The rows the draft becomes; the whole text as one entry when it does
+    /// not split.
+    pub tasks: Vec<String>,
+    /// `true` when the boundary was read off the draft's *shape* -- several
+    /// lines that each read as an instruction, a marked list, a lead-in --
+    /// rather than from a separator the author typed. The author wrote `；`
+    /// between two commands on purpose; that two lines are two commands is
+    /// only this module's guess, so a caller may ask before acting on it.
+    pub guessed: bool,
+}
+
+/// Read `text` for the independent tasks its own punctuation and structure
+/// already separate, and say which reading found them.
+pub fn split_draft(text: &str) -> Split {
     let text = text.trim();
     if text.is_empty() {
-        return Vec::new();
+        return Split {
+            tasks: Vec::new(),
+            guessed: false,
+        };
     }
     // A code fence is part of one task; cutting it would leave the rows with
     // half a program.
     if text.contains("```") {
-        return vec![text.to_string()];
+        return Split {
+            tasks: vec![text.to_string()],
+            guessed: false,
+        };
     }
-    let mut parts = split_on_lines(text);
-    if parts.len() < 2 {
-        parts = split_on_separators(text);
-    }
+    let by_lines = split_on_lines(text);
+    let (parts, guessed) = if by_lines.len() >= 2 {
+        (by_lines, true)
+    } else {
+        (split_on_separators(text), false)
+    };
     let mut clean: Vec<String> = parts
         .into_iter()
         .map(|part| tidy(&part))
@@ -39,13 +61,25 @@ pub fn split_tasks(text: &str) -> Vec<String> {
         .filter(|part| carries_words(part))
         .collect();
     if clean.len() < 2 {
-        return vec![text.to_string()];
+        return Split {
+            tasks: vec![text.to_string()],
+            guessed: false,
+        };
     }
     if clean.len() > MAX_SPLIT_TASKS {
         let rest = clean.split_off(MAX_SPLIT_TASKS - 1);
         clean.push(rest.join("\n"));
     }
-    clean
+    Split {
+        tasks: clean,
+        guessed,
+    }
+}
+
+/// Break `text` into the independent tasks its own punctuation and structure
+/// already separate. A text with no clear boundary comes back unchanged.
+pub fn split_tasks(text: &str) -> Vec<String> {
+    split_draft(text).tasks
 }
 
 /// Split when the draft already has one task on each non-empty line or under
