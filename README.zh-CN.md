@@ -255,6 +255,7 @@ flowchart TB
     agent --> cost
     agent --> gauge
     agent --> host
+    agent --> instructions
     agent --> log_layer
     agent --> price
     agent --> protocols
@@ -271,10 +272,10 @@ flowchart TB
     core --> image
     core --> runtime
     emacs --> text
-    gauge --> core
     gauge --> cost
     gauge --> runtime
     gemini_generate_content --> provider
+    git --> core
     git --> sandbox
     gwt --> gwt_macros
     host --> core
@@ -296,6 +297,7 @@ flowchart TB
     keys_playground --> tui
     keys_playground --> vim
     log --> context
+    log --> core
     log --> image
     money --> balance
     money --> price
@@ -310,11 +312,14 @@ flowchart TB
     runner --> adapters_layer
     runner --> core_layer
     runner --> log_layer
+    runner --> price
     runner --> provider
     runner --> runtime_layer
+    sandbox --> core
     settings --> provider
-    settings --> runtime
+    settings --> runtime_layer
     skills --> instructions
+    tools --> core
     tools --> git
     tui --> terminal
     ui --> adapters_layer
@@ -339,6 +344,7 @@ flowchart TB
     keys_playground -. stories .-> gwt
     log -. stories .-> gwt
     runner -. stories .-> gwt
+    text -. stories .-> gwt
     ui -. stories .-> gwt
     linkStyle default stroke-width:1.2px;
 ```
