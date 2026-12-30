@@ -94,10 +94,11 @@ fn stamped_now() -> i64 {
 /// How long one model request may wait before it is abandoned as a transport
 /// failure. Without a bound a stalled socket holds a row open forever.
 const REQUEST_TIMEOUT_SECS: u64 = 300;
-/// Waits between transient provider failures. The current normal-row first
-/// retry is 200ms
-/// and doubles on each attempt.
-const RETRY_DELAYS_MS: [u64; 4] = [200, 400, 800, 1_600];
+/// Waits between transient provider failures: 500ms doubling to 32s, seven
+/// retries and 63.5s of patience in all (ADR 233). A lost network outlasts a
+/// three second budget; the first retry is still quick enough that a reset
+/// socket costs nothing a person notices.
+pub const RETRY_DELAYS_MS: [u64; 7] = [500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000];
 
 /// The normal row retries an empty response after this pause, at most twice.
 pub(crate) const EMPTY_REPLY_DELAY_MS: u64 = 200;
@@ -222,6 +223,9 @@ pub struct Runner<P: Provider> {
     pub(crate) learned_window: Option<u32>,
     /// The transcript file for the row in flight, when one is being kept.
     pub(crate) transcript: Option<PathBuf>,
+    /// Waits between transient provider failures, in milliseconds. A story
+    /// shortens this so a lost socket is proven without a minute's sleep.
+    retry_delays_ms: Vec<u64>,
 }
 
 /// What one call to `step_task` did.
@@ -259,7 +263,15 @@ impl<P: Provider + Sync> Runner<P> {
             learned_window: None,
             transcript: None,
             meter: Meter::new(),
+            retry_delays_ms: RETRY_DELAYS_MS.to_vec(),
         }
+    }
+
+    /// How long the loop waits between transient provider failures. A story
+    /// passes its own waits so a lost connection costs milliseconds.
+    pub fn with_retry_delays(mut self, delays_ms: impl IntoIterator<Item = u64>) -> Self {
+        self.retry_delays_ms = delays_ms.into_iter().collect();
+        self
     }
 
     /// Share the live configuration with the surface, so a knob set there
@@ -712,21 +724,25 @@ impl<P: Provider + Sync> Runner<P> {
                 Ok(answer) => return Ok(answer),
                 Err(error)
                     if !first_seen
-                        && attempt < RETRY_DELAYS_MS.len()
+                        && attempt < self.retry_delays_ms.len()
                         && retryable_provider_error(&error) =>
                 {
+                    let wait = self.retry_delays_ms[attempt];
                     let short: String = error.to_string().chars().take(120).collect();
-                    let _ = self.queue.note(
-                        id,
-                        format!(
-                            "the connection was lost ({short}): asking again, retry {}/{} in {}ms",
-                            attempt + 1,
-                            RETRY_DELAYS_MS.len(),
-                            RETRY_DELAYS_MS[attempt]
-                        ),
+                    let said = format!(
+                        "the connection was lost ({short}): asking again, retry {}/{} in {}ms",
+                        attempt + 1,
+                        self.retry_delays_ms.len(),
+                        wait
                     );
-                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
-                        .await;
+                    // The live line says what the row is doing now; the notice
+                    // keeps it in the report afterwards, so a row that was
+                    // bridged by a retry can be told from one that never
+                    // stumbled, and a row that ran out of retries says how
+                    // many it spent before it failed.
+                    let _ = self.queue.note(id, said.clone());
+                    let _ = self.queue.notice(id, 0, said);
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
                     attempt += 1;
                 }
                 Err(error) => return Err(error),
@@ -950,6 +966,7 @@ impl<P: Provider + Sync> Runner<P> {
         runner.claims = self.claims.clone();
         runner.net = self.net;
         runner.meter = self.meter;
+        runner.retry_delays_ms = self.retry_delays_ms.clone();
         runner.releases = Arc::clone(&self.releases);
         runner
     }

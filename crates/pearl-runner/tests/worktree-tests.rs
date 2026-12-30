@@ -60,6 +60,7 @@ async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_kep
         "mock",
     )
     .with_settings(Settings::new("mock"))
+    .with_retry_delays([])
     .with_tools(root, Policy::WorkspaceWrite);
     let (id, _) = queue.append("write and fail");
 

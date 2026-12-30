@@ -119,7 +119,7 @@
 | 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Amended by [132](0132-why-every-topic-owns-a-git-worktree.md). Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |
 | 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
-| 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md) and [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
+| 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md), [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md) and [233](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md). |
 | 0124 | [Why a row states a price without a gate](0124-why-a-row-states-a-price-without-a-gate.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md). |
 | 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
@@ -229,4 +229,5 @@
 | 0230 | [Send a oneshot row's model to the endpoint its candidate names](0230-send-a-oneshot-row-s-model-to-the-endpoint-its-candidate-names.md) | Accepted |
 | 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted |
 | 0232 | [Split a typed draft into the rows it names](0232-split-a-typed-draft-into-the-rows-it-names.md) | Accepted |
+| 0233 | [Wait a minute out before a lost network fails a row](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md) | Accepted. |
 

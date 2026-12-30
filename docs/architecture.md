@@ -1194,8 +1194,11 @@ the current turn's assistant call and tool results so the answer in flight is
 not edited away. After every turn FreeHand's status line is appended last:
 `[harness] turn N | context X / W tokens | total in ... (cached ...) out ... |
 $... | N.N min elapsed`. It is saved in the transcript, and the final turn's
-line is not sent again. The loop retries transport failures with 200/400/800/
-1600 ms backoff and an empty reply after 200 ms, failing after three empties.
+line is not sent again. The loop retries transport failures before the first
+delta with 500/1000/2000/4000/8000/16000/32000 ms backoff — seven retries and
+63.5 s in all (ADR 233) — and an empty reply after 200 ms, failing after three
+empties. Every retry is named in a notice, so a row bridged by one reads
+differently from a row that never stumbled.
 
 The normal prompt also carries FreeHand's progress-update paragraph: one short
 sentence before the first tool call and at key findings, direction changes and
