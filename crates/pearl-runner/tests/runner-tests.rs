@@ -31,6 +31,21 @@ fn runner(dir: &TempDir, answer: &'static str) -> Runner<FixedProvider> {
     Runner::new(Queue::new(), FixedProvider(answer), store, "mock")
 }
 
+/// A provider that keeps every request so a story can compare cache prefixes.
+#[derive(Default)]
+struct RecordingProvider(std::sync::Mutex<Vec<CompletionRequest>>);
+
+impl Provider for RecordingProvider {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.0.lock().unwrap().push(request);
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
 #[rstest]
 #[tokio::test]
 async fn given_a_queued_task_when_run_then_it_completes_and_persists() {
@@ -45,6 +60,41 @@ async fn given_a_queued_task_when_run_then_it_completes_and_persists() {
     );
     let entries = a.log().read().unwrap();
     assert!(entries.len() >= 2);
+}
+
+#[tokio::test]
+async fn given_two_rows_on_one_line_when_they_run_then_the_system_and_tools_stay_identical() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let mut a = Runner::new(Queue::new(), RecordingProvider::default(), store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    a.queue.append("first row");
+    a.queue.append("second row");
+    a.run().await.unwrap();
+
+    let asked = a.provider().0.lock().unwrap();
+    let second = asked
+        .iter()
+        .find(|request| {
+            request
+                .messages
+                .iter()
+                .any(|message| message.content == "second row")
+        })
+        .expect("the second row never sent a request");
+    assert_eq!(
+        asked[0].messages[0], second.messages[0],
+        "the system prompt changed between rows on one line"
+    );
+    assert_eq!(
+        asked[0].tools, second.tools,
+        "the tool schema changed between rows on one line"
+    );
+    assert!(
+        second.messages[0].content.contains("/line-"),
+        "the transcript path is not stable per line: {}",
+        second.messages[0].content
+    );
 }
 
 #[rstest]

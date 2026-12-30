@@ -17,8 +17,7 @@ pub fn words_for(root: &Path, transcript: &Path, dialect: Dialect) -> String {
         "an image_url part"
     };
     let transcript = transcript.display().to_string();
-    let prompt = crate::prompts::normal_prompt(&transcript, image_part);
-    format!("{prompt}{}{}", instructions(root), skills(root))
+    crate::prompts::normal_ground(&instructions(root), &skills(root), &transcript, image_part)
 }
 
 /// The words a task is born with, on the normal harness. Kept as a small

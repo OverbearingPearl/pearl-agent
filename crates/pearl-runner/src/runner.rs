@@ -438,14 +438,26 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(messages)
     }
 
-    /// The transcript directory for one row. It is the normal row's own session
-    /// own, so two lanes never write the same `transcript.json` or shell
-    /// output file.
+    /// The shell output session directory for one row. Two lanes never write
+    /// the same output file; the editable transcript is kept per line below.
     pub(crate) fn row_session_dir(&self, id: NodeId) -> PathBuf {
         self.store
             .dir()
             .join(".pearl-sessions")
             .join(id.to_string())
+    }
+
+    /// The editable transcript for `id`'s line. Rows on one line run serially,
+    /// so this path stays stable across them and the normal system prompt
+    /// remains byte-identical for the provider's prefix cache. Concurrent
+    /// lines get different paths.
+    pub(crate) fn transcript_path(&self, id: NodeId) -> PathBuf {
+        let line = self.queue.line_of(id).unwrap_or(id);
+        self.store
+            .dir()
+            .join(".pearl-sessions")
+            .join(format!("line-{line}"))
+            .join("transcript.json")
     }
 
     /// The active context budget for the row in flight: the model's resolved

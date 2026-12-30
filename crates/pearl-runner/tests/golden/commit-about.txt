@@ -1,1 +1,1 @@
-Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass the commit `message`, written in the repository's style.
+Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass the commit `message`, written in the repository's style; when ci/commit-message-prompt.md exists, follow it.

@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use pearl_core::Queue;
 use pearl_log::Store;
 use pearl_provider::Provider;
@@ -79,6 +79,9 @@ pub enum Plan {
         /// What to print: all, screen, report, or list.
         part: String,
     },
+    /// Print the developer help: every command and flag, hidden ones included,
+    /// then leave. A developer's map of the launch, not a product surface.
+    DevHelp,
     /// Run one task end to end, print what it said, and exit.
     Run {
         /// The task to carry out.
@@ -130,6 +133,10 @@ struct Cli {
     /// from the public help because it is not a product surface.
     #[arg(long, hide = true)]
     no_sandbox: bool,
+    /// Print the full command surface, hidden commands and flags included.
+    /// Hidden like the developer items it lists, not a product surface.
+    #[arg(long, hide = true)]
+    dev_help: bool,
 }
 
 #[derive(Subcommand)]
@@ -169,6 +176,20 @@ enum Command {
     Price {},
 }
 
+/// Render the developer help: every command and launch flag, including the
+/// ones `hide = true` keeps out of the public help.
+///
+/// The public help stays the product surface; this one is the map a developer
+/// working on PEARL reads to find the internal checks (`queue`, `render`,
+/// `usage`) and the gated `--no-sandbox` switch.
+pub fn dev_help() -> String {
+    let mut command = Cli::command()
+        .before_help("Developer help: includes hidden commands and flags.")
+        .mut_args(|arg| arg.hide(false))
+        .mut_subcommands(|sub| sub.hide(false));
+    command.render_help().to_string()
+}
+
 /// Whether a launch may turn the sandbox off.
 ///
 /// The switch is a developer's tool for working on PEARL itself, not a
@@ -192,6 +213,9 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
         args.push(String::from("--help"));
     }
     let cli = Cli::try_parse_from(args)?;
+    if cli.dev_help {
+        return Ok(Plan::DevHelp);
+    }
     if cli.fresh
         && matches!(
             &cli.command,

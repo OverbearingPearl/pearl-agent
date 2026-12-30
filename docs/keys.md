@@ -295,6 +295,10 @@ pack such entries automatically. `-C`/`--root` names the tree the tools
 read and write in, and a relative `--log` lands there: `pearl -C ../other` works
 on another project without the shell standing in it.
 
+`pearl --dev-help` prints the developer help: every launch item, including the
+hidden `queue`, `render` and `usage` commands and the gated `--no-sandbox`
+switch, which stays absent from the public `--help` (ADR 216).
+
 `--log` names the file both entry points write. A named file must already hold
 a conversation — a name is a promise the file is there, and a typo or wrong tree
 is said out loud rather than answered with a new conversation in a place you

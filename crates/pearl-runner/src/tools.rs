@@ -909,7 +909,7 @@ impl ToolRegistry {
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
                 "commit",
-                &commit_about(&self.workspace.root()),
+                crate::prompts::COMMIT_ABOUT,
                 json!({"type":"object","properties":{"message":{"type":"string","description":"commit message in the repository's style"}},"required":["message"]}),
             ));
         }
@@ -1409,12 +1409,6 @@ impl ToolRegistry {
             });
         }
     }
-}
-
-/// The normal-row bash tool description, with the user it runs as (`root`),
-/// currently matching FreeHand's `TOOLS = tool_specs("root")`.
-fn commit_about(root: &Path) -> String {
-    crate::prompts::commit_about(root.join("ci").join("commit-message-prompt.md").is_file())
 }
 
 /// Whether `path` names `base` or lies below it, on the platform's spelling.

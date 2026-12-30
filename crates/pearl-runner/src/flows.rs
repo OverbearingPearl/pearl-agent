@@ -414,8 +414,10 @@ impl<P: Provider + Sync> Runner<P> {
             .or_else(|| self.root.clone())
             .unwrap_or_else(|| PathBuf::from("."));
         let session = self.row_session_dir(id);
-        let transcript_path = session.join("transcript.json");
+        let transcript_path = self.transcript_path(id);
         self.transcript = Some(transcript_path.clone());
+        let system = self.normal_system(&root, &transcript_path);
+        let specs = self.request_specs();
         let mut messages = self.seed_messages(id)?;
         // The task just written to the log is the last user turn; make sure
         // the transcript starts with it even when the view read did not yet
@@ -457,8 +459,6 @@ impl<P: Provider + Sync> Runner<P> {
             turns += 1;
             let budget = self.row_context_budget();
             let model = self.row_model();
-            let system = self.normal_system(&root, &transcript_path);
-            let specs = self.request_specs();
 
             // The fixed policy: summarize at the earlier of 90% and the 20k
             // safety line, then send the compacted transcript.

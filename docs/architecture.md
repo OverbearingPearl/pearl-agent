@@ -1129,15 +1129,18 @@ nothing on purpose. On the log this was read from, a row ran 135 rounds and
 
 ### The prompt is short, and the prefix is stable
 
-A normal row currently sends FreeHand's `prompt.md` verbatim as the system message, with
-`{transcript_path}` replaced by the row's `.pearl-sessions/<row>/transcript.json`
-and `{image_part}` by the provider's image spelling. When the row root carries
-`AGENTS.md` files or skills, those blocks are appended to the same message; the
-walk stops at nested git checkouts, so a superproject row does not carry a
-submodule's instructions and a submodule row receives its own. The system
-message is rebuilt from that template before each request rather than stored.
-Every prompt byte the model sees lives in `pearl-runner/src/prompts.rs`, is
-pinned in `pearl-runner/tests/golden/`, and changes only with an ADR (ADR 215).
+A normal row sends FreeHand's `prompt.md` as a static base message, followed by
+the row root's `AGENTS.md` blocks and skills, then a runtime tail carrying
+`{transcript_path}` and the provider's image spelling. The walk stops at nested
+git checkouts, so a superproject row does not carry a submodule's instructions
+and a submodule row receives its own. Dynamic bytes therefore sit last and the
+common prefix can be cached across rows and lines. The transcript path is per
+line (`<store>/.pearl-sessions/line-<line>/transcript.json`), because rows on a
+line run serially; shell output files and compaction archives stay per row. The
+system message and tool specs are frozen at row start rather than rebuilt every
+turn. The commit tool description is static across repositories. Every prompt
+byte the model sees lives in `pearl-runner/src/prompts.rs`, is pinned in
+`pearl-runner/tests/golden/`, and changes only with an ADR (ADR 215, ADR 216).
 
 The transcript is editable from bash. Whether the model edits it between requests
 or mid-turn, the runner adopts the external JSON if it parses and keeps the
@@ -1705,16 +1708,18 @@ disagreeing.
 ### A summary is a checkpoint, not a projection
 
 The log stays append-only. Context compression happens only at the fixed
-threshold: the runner sends the conversation with FreeHand's summary system and
-format prompts (or mini-swe-agent's compact prompt), archives the old
-transcript, and replaces the older stretch with the model's summary while
-keeping the newest tail and whole tool exchanges intact. The summary message is
-the only context rewrite; a summary that fails or fails to shrink the request
-is discarded with a notice and the original history stays. Nothing is deleted
-from the log, and no repeated-read cache or stubbed tool output exists anymore.
-`pearl_context::Meter` estimates the request and calibrates against the
-provider's own prompt tokens, so the threshold decision uses the same unit as
-the bill.
+threshold: the runner appends FreeHand's summary instruction (or mini-swe-agent's
+compact prompt) to the conversation prefix, archives the old transcript, and
+replaces the older stretch with the model's summary while keeping the newest
+tail and whole tool exchanges intact. The normal summary request keeps the
+normal system prompt and tools, and the oneshot one keeps its bash tool, so the
+provider's prefix cache can serve the expensive prefix (ADR 216). The summary
+message is the only context rewrite; a summary that fails or fails to shrink
+the request is discarded with a notice and the original history stays. Nothing
+is deleted from the log, and no repeated-read cache or stubbed tool output
+exists anymore. `pearl_context::Meter` estimates the request and calibrates
+against the provider's own prompt tokens, so the threshold decision uses the
+same unit as the bill.
 
 ### Edits are anchored
 

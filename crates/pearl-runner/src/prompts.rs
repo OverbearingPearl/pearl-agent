@@ -7,16 +7,51 @@
 //! texts out of the logic that renders them also makes "did this change the
 //! system prompt?" a question with a mechanical answer.
 
-/// The normal-row prompt, currently copied verbatim from FreeHand's
-/// `prompt.md`. `{transcript_path}` and `{image_part}` are the two
-/// placeholders filled for the session and the endpoint's image spelling.
-pub(crate) const NORMAL_PROMPT: &str = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\nTool: bash.\n\nYour editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view an image, add it as {image_part} to {transcript_path}; you will see it on the next turn.\n\nAfter each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
+/// The normal-row static prompt base, shared by every line and endpoint. It is
+/// FreeHand's `prompt.md` with the dynamic transcript/image paragraph moved
+/// after the static text so the prefix cache can serve the shared bytes.
+pub(crate) const NORMAL_PROMPT: &str = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\nTool: bash.\n\nAfter each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
 
-/// The normal row's system statement with its two placeholders filled.
-pub(crate) fn normal_prompt(transcript: &str, image_part: &str) -> String {
-    NORMAL_PROMPT
+/// The normal row's runtime tail: the editable transcript and image spelling.
+pub(crate) const NORMAL_RUNTIME: &str = "Your editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view an image, add it as {image_part} to {transcript_path}; you will see it on the next turn.";
+
+/// The normal row's runtime tail with its two placeholders filled.
+pub(crate) fn normal_runtime(transcript: &str, image_part: &str) -> String {
+    NORMAL_RUNTIME
         .replace("{transcript_path}", transcript)
         .replace("{image_part}", image_part)
+}
+
+/// Append one block with a blank line before it and a newline after it.
+fn append_block(out: &mut String, block: &str) {
+    let block = block.trim_matches('\n');
+    if block.is_empty() {
+        return;
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.ends_with("\n\n") {
+        out.push('\n');
+    }
+    out.push_str(block);
+    out.push('\n');
+}
+
+/// The normal row's full statement: static base, repository instructions,
+/// skills, then the runtime tail. Dynamic bytes come last so the common prefix
+/// stays byte-identical across rows and lines.
+pub(crate) fn normal_ground(
+    instructions: &str,
+    skills: &str,
+    transcript: &str,
+    image_part: &str,
+) -> String {
+    let mut out = String::from(NORMAL_PROMPT);
+    append_block(&mut out, instructions);
+    append_block(&mut out, skills);
+    append_block(&mut out, &normal_runtime(transcript, image_part));
+    out
 }
 
 /// The oneshot system template, currently copied from mini-swe-agent.
@@ -211,18 +246,11 @@ pub(crate) const EDIT_ABOUT: &str =
 pub(crate) const WRITE_ABOUT: &str = "Write a whole file at a path from the workspace root (a relative name, or an absolute path inside the root).";
 pub(crate) const BASH_ABOUT: &str = "Run a bash command (bash -lc) as root in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.";
 
-/// What the commit tool tells the model about writing a message. The full
-/// house prompt stays on disk and is read only when a commit is actually
-/// written, so its bytes are not resent in every request's tool schemas.
-pub(crate) fn commit_about(has_style: bool) -> String {
-    let mut base = String::from(
-        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass the commit `message`, written in the repository's style.",
-    );
-    if has_style {
-        base.push_str(" The style lives in ci/commit-message-prompt.md.");
-    }
-    base
-}
+/// What the commit tool tells the model about writing a message. It is one
+/// static schema sentence across repositories so the tool block stays a cached
+/// prefix; the full house prompt stays on disk and is read only when a commit
+/// is actually written.
+pub(crate) const COMMIT_ABOUT: &str = "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass the commit `message`, written in the repository's style; when ci/commit-message-prompt.md exists, follow it.";
 
 #[cfg(test)]
 mod tests {
@@ -238,12 +266,21 @@ mod tests {
             include_str!("../tests/golden/normal-prompt.txt")
         );
         assert_eq!(
-            normal_prompt("/tmp/transcript.json", "an image_url part"),
+            normal_ground("", "", "/tmp/transcript.json", "an image_url part"),
             include_str!("../tests/golden/normal-prompt-openai.txt")
         );
         assert_eq!(
-            normal_prompt("/tmp/transcript.json", "an image block"),
+            normal_ground("", "", "/tmp/transcript.json", "an image block"),
             include_str!("../tests/golden/normal-prompt-anthropic.txt")
+        );
+        assert_eq!(
+            normal_ground(
+                "INSTRUCTIONS",
+                "SKILLS",
+                "/tmp/transcript.json",
+                "an image_url part",
+            ),
+            include_str!("../tests/golden/normal-ground-openai.txt")
         );
         assert_eq!(
             ONESHOT_SYSTEM,
@@ -314,11 +351,7 @@ mod tests {
         assert_eq!(WRITE_ABOUT, include_str!("../tests/golden/write-about.txt"));
         assert_eq!(BASH_ABOUT, include_str!("../tests/golden/bash-about.txt"));
         assert_eq!(
-            commit_about(true),
-            include_str!("../tests/golden/commit-about-style.txt")
-        );
-        assert_eq!(
-            commit_about(false),
+            COMMIT_ABOUT,
             include_str!("../tests/golden/commit-about.txt")
         );
     }

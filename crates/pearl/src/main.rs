@@ -28,6 +28,10 @@ async fn main() -> Result<()> {
         Err(e) => e.exit(),
     };
     match plan {
+        pearl_agent::Plan::DevHelp => {
+            print!("{}", pearl_agent::dev_help());
+            Ok(())
+        }
         pearl_agent::Plan::Run {
             task,
             model,
