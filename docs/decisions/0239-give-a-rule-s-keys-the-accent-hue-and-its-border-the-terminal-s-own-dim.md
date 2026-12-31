@@ -8,7 +8,10 @@ Accepted. Amends
 [24](0024-why-the-surface-owns-weight-not-colours.md), whose decision named no
 colour of ours at all, and
 [219](0219-write-the-badge-legend-on-the-queue-frame-s-bottom-rule.md), which
-styled a legend glyph as a key.
+styled a legend glyph as a key. Amended by
+[248](0248-paint-the-words-on-a-border-with-the-bottom-row-s-own-dim.md), which
+dropped `rule_key()` and put every word on a border back on the bottom row's
+style.
 
 ## Context
 

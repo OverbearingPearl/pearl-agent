@@ -583,10 +583,12 @@ the new objective at its next boundary.
 
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
-move it end the same line. Words written into a rule keep the pane's own ink:
-the rule's own glyphs are the dim grey furniture, and a title, a key hint or a
-badge legend that inherited that dimness would be the darkest reading on the
-screen. Only the key holds weight; the sentence beside it does not. ` ── queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen⋮
+move it end the same line. Words written into a rule wear the bottom row's
+style: the rule's own glyphs are the terminal's dim furniture, a name, a
+sentence and a legend word are that same dim, and only the key the hand reaches
+for is heavier (`style::key()`, which keeps the dim and adds weight, plus the
+accent hue where the terminal has colour). Nothing on a border outshouts the
+reading the border frames. ` ── queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen⋮
 Home|End ends⋮ Tab view ──`. A short rule and a space open the name; a space
 ends it, two cells of air start the hint, and two characters of rule close the
 line after it: a hint that runs
@@ -595,8 +597,9 @@ gap is two cells and not one because a rule's own glyph bleeds into the cell
 beside it in most monospace fonts, so `─ ⇧⇩` is a gap the eye cannot see.
 
 The queue frame's bottom rule carries what the row badges mean at its right
-end, in the same ink the top rule gives its hint: the glyph is bold, the word
-beside it is the pane's own ink, and only the `·` separator recedes. `── ◌ queued· ◉ running·
+end, in the same ink the top rule gives its hint: the glyph is read as a key
+(`style::key()`), its word is furniture dim, and the `·` separator recedes with
+them. `── ◌ queued· ◉ running·
 ? asks· ⋄ held· ⏸ paused· ✓ done· ✗ failed· ⊘ cancelled· ✎ changed· ⏏
 committed· ⤓ landed ──╯`. The legend is built from the badge constants the
 rows themselves draw, so a glyph that moves cannot leave the legend naming an

@@ -693,7 +693,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     } else {
         format!("{title}  [{}-{}/{}]  {hint}", start + 1, end, total)
     };
-    let top = card_top(&heading, width, style::strong());
+    let top = card_top(&heading, width);
     if content.height == 1 {
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
@@ -928,7 +928,7 @@ fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let room =
         width.saturating_sub(card_chrome() + fit::width_of(&lead) + fit::width_of(&hint) + 2);
     let heading = format!("{lead}{}  {hint}", fit::head(&title, room));
-    let top = card_top(&heading, width, style::strong());
+    let top = card_top(&heading, width);
     if content.height == 1 {
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
@@ -1061,7 +1061,7 @@ fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     }
     let left = summary.join(" · ");
     let close = format!("{} close", app.close_label());
-    let footer = card_footer_left(Some(&left), &close, width, style::dim());
+    let footer = card_footer(Some(&left), &close, width);
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
             paint::paragraph_line(buf, area, &footer, ratatui::style::Style::default())
@@ -1123,7 +1123,7 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         None => "request",
     };
     let heading = format!("{title}  ({} scroll, y copies)", app.read_motion());
-    let top = card_top(&heading, width, style::strong());
+    let top = card_top(&heading, width);
     if content.height == 1 {
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
@@ -1460,7 +1460,7 @@ fn help_body(app: &App, width: usize) -> Vec<Line<'static>> {
             Lang::En => en,
             Lang::Zh => zh,
         };
-        out.push(card_top(name, width, style::cursor()));
+        out.push(card_top(name, width));
         for row in entries {
             out.push(card_row(&row.keys, row.text(lang), inner));
         }
@@ -1483,7 +1483,7 @@ fn about_card(lang: Lang, width: usize) -> Vec<Line<'static>> {
         Lang::Zh => "以队列为中心的智能体开发环境",
     };
     vec![
-        card_top(&name, width, style::cursor()),
+        card_top(&name, width),
         card_plain(tagline, width, style::dim()),
         card_bottom(width),
     ]
@@ -1498,15 +1498,68 @@ fn rule(cells: usize) -> String {
 /// A card's top edge: a rounded corner, the name of what the card holds, and
 /// a rule running to the far corner. The name is cut before the edge is, so a
 /// long name never pushes the box past the glass.
-fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'static> {
+///
+/// The name is written into the card's own rule, so it wears the border's ink:
+/// the bottom row's furniture dim, with a key the hand reaches for heavier.
+/// Words on a border are read without outshouting the rows they frame.
+fn card_top(title: &str, width: usize) -> Line<'static> {
     let chrome = card_chrome();
     let title = fit::head(title, width.saturating_sub(chrome));
     let fill = width.saturating_sub(chrome + fit::width_of(&title));
-    Line::from(vec![
-        Span::styled("╭─ ", style::border()),
-        Span::styled(title, paint),
-        Span::styled(format!(" {}╮", rule(fill)), style::border()),
-    ])
+    let mut spans = vec![Span::styled("╭─ ", style::border())];
+    spans.extend(rule_words(&title));
+    spans.push(Span::styled(format!(" {}╮", rule(fill)), style::border()));
+    Line::from(spans)
+}
+
+/// Words written into a border, painted the way the bottom row paints its own:
+/// the words are furniture dim and a key is `style::key()`, so a border never
+/// raises its voice. Pairs are separated by two cells of air and each pair is a
+/// key and the sentence that explains it; a run of words that opens with no
+/// key -- a name, a count, what the screen is saying -- is dim throughout.
+fn rule_words(text: &str) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let gap = rest.find("  ").map_or(rest.len(), |at| at);
+        let (item, tail) = rest.split_at(gap);
+        match item.split_once(' ').filter(|(key, _)| is_key(key)) {
+            Some((key, said)) => {
+                spans.push(Span::styled(key.to_string(), style::key()));
+                spans.push(Span::styled(format!(" {said}"), style::dim()));
+            }
+            None => spans.push(Span::styled(item.to_string(), style::dim())),
+        }
+        let air = tail.len() - tail.trim_start_matches(' ').len();
+        if air > 0 {
+            spans.push(Span::styled(tail[..air].to_string(), style::dim()));
+        }
+        rest = &tail[air..];
+    }
+    spans
+}
+
+/// Whether a word opening a border's pair is a key the hand reaches for.
+///
+/// A key is a chord (a `|`, `/`, `-`, `+`, `^`, `\` or `?` in it), a run of
+/// arrow marks (`⇧⇩`, `⏎`, `⎋`), or a bare letter or digit or two. Everything
+/// else on a border is prose -- a card's name, a count, a page range, a
+/// state badge -- and prose is furniture dim.
+fn is_key(word: &str) -> bool {
+    if word.is_empty() || word.starts_with('[') {
+        return false;
+    }
+    if word
+        .chars()
+        .any(|c| matches!(c, '|' | '/' | '-' | '+' | '^' | '\\' | '?'))
+    {
+        return true;
+    }
+    const ARROWS: &str = "⇧⇩↑↓←→⏎⎋⇥⌫";
+    if word.chars().all(|c| ARROWS.contains(c)) {
+        return true;
+    }
+    word.chars().all(|c| c.is_ascii_alphanumeric()) && word.chars().count() <= 2
 }
 
 /// Columns the rounded top edge spends before and after its title: `╭─ `, the
@@ -1522,23 +1575,12 @@ fn card_inner(width: usize) -> usize {
     width.saturating_sub(fit::width_of("│ ") + fit::width_of(" │"))
 }
 
-/// A card's bottom edge with one line of text inside it: a notice on the
-/// left and the style's close key on the right. The rule still runs to the
-/// corners, so the screen keeps its rounded frame even when it has something
-/// to say.
+/// A card's bottom edge with one line of text inside it: what the screen is
+/// saying on the left and the key that closes it on the right. The rule still
+/// runs to the corners, so the screen keeps its rounded frame even when it has
+/// something to say. Both ends are written into a border, so both wear the
+/// border's ink -- the bottom row's dim, with a key heavier.
 fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
-    card_footer_left(left, right, width, style::notice())
-}
-
-/// A card's bottom edge whose left words wear `paint` instead of the notice
-/// style: the files and read cards put a quiet count there, while the picker
-/// and the key screen keep the notice their hints carry.
-fn card_footer_left(
-    left: Option<&str>,
-    right: &str,
-    width: usize,
-    paint: ratatui::style::Style,
-) -> Line<'static> {
     let edges = fit::width_of("╰─ ") + fit::width_of(" ─╯");
     if width < edges + 2 {
         return card_bottom(width);
@@ -1551,16 +1593,16 @@ fn card_footer_left(
     let lw = fit::width_of(&left);
     let mut spans = vec![Span::styled("╰─ ", style::border())];
     if lw > 0 && rw > 0 {
-        spans.push(Span::styled(left, paint));
+        spans.extend(rule_words(&left));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(
             rule(room.saturating_sub(lw + rw + 2)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
-        spans.push(Span::styled(right, style::dim()));
+        spans.extend(rule_words(&right));
     } else if lw > 0 {
-        spans.push(Span::styled(left, paint));
+        spans.extend(rule_words(&left));
         spans.push(Span::styled(rule(room.saturating_sub(lw)), style::border()));
     } else if rw > 0 {
         spans.push(Span::styled(
@@ -1568,7 +1610,7 @@ fn card_footer_left(
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
-        spans.push(Span::styled(right, style::dim()));
+        spans.extend(rule_words(&right));
     } else {
         spans.push(Span::styled(rule(room), style::border()));
     }

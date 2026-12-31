@@ -107,8 +107,8 @@ explicit message still overrides it. Worktree removal stays conservative.
   the queue; `Enter` returns to the words, and while the draft is parked `Tab`
   still cycles the queue view.
 - The queue frame's bottom rule carries the badge legend on its right end, in
-  the same split the rule's top hint makes -- the glyph is weighted, the word
-  beside it is the pane's own ink: `◌ queued· ◉ running· ? asks· ⋄
+  the same split the rule's top hint makes -- the glyph is read as a key, the
+  word beside it is furniture dim: `◌ queued· ◉ running· ? asks· ⋄
   held· ⏸ paused· ✓ done· ✗ failed· ⊘ cancelled· ✎ changed· ⏏ committed· ⤓
   landed ──╯`. A window too narrow for the whole legend drops it whole rather
   than printing half of it, so the bottom rule is just the rule there.

@@ -244,4 +244,5 @@
 | 0245 | [Keep the line of a row waiting on an answer in the running view](0245-keep-the-line-of-a-row-waiting-on-an-answer-in-the-running-view.md) | Accepted. Amends |
 | 0246 | [Give a Windows row its own read grant, a cmd shim editor and a lockless status poll](0246-give-a-windows-row-its-own-read-grant-a-cmd-shim-editor-and-a-lockless-status-poll.md) | Accepted. Amends |
 | 0247 | [Retry a mid-stream break once and bill the round it lost](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) |
+| 0248 | [Paint the words on a border with the bottom row's own dim](0248-paint-the-words-on-a-border-with-the-bottom-row-s-own-dim.md) | Accepted. Amends |
 

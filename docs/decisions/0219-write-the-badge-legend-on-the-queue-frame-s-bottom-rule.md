@@ -9,7 +9,9 @@ Accepted. Amends
 whose cost note left the badge legend to the glossary and the `?` screen.
 Amended by
 [239](0239-give-a-rule-s-keys-the-accent-hue-and-its-border-the-terminal-s-own-dim.md),
-which gave the legend's styling to a rule's keys as well.
+which gave the legend's styling to a rule's keys as well, and by
+[248](0248-paint-the-words-on-a-border-with-the-bottom-row-s-own-dim.md), which
+put the legend's words back on the border's own dim.
 
 ## Context
 

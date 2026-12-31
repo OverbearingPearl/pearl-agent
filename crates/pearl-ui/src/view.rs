@@ -110,13 +110,13 @@ fn badge_legend() -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled("\u{00b7} ", style::dim()));
         }
-        // The glyph is what the reader looks up and the word is what it
-        // says, so both wear the pane's own ink: the legend sits on the
-        // frame's rule, and words written in the rule's dim grey are the
-        // hardest reading on the screen.
-        spans.push(Span::styled(glyph, style::strong()));
-        spans.push(Span::raw(" "));
-        spans.push(Span::raw(word));
+        // The legend sits on the frame's rule and wears the bottom row's
+        // own style: the glyph is read like a key (heavier, and in the accent
+        // hue where the terminal has colour), and the word naming it is the
+        // furniture dim the rule's other words are.
+        spans.push(Span::styled(glyph, style::key()));
+        spans.push(Span::styled(" ", style::dim()));
+        spans.push(Span::styled(word, style::dim()));
     }
     Line::from(spans)
 }
@@ -899,7 +899,9 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect) {
 /// The leading column is the surface's now, not a space in this string.
 const RULE_STUB: &str = "── ";
 
-/// A rule's opening name: the short dash stub is rule, the name is a heading.
+/// A rule's opening name: the short dash stub is rule, and the name is the
+/// rule's own word -- furniture dim, the same reading the bottom row's words
+/// wear, so nothing on a rule outshouts the reading the rule frames.
 fn rule_title(title: &str) -> Line<'static> {
     if title.is_empty() {
         return Line::default();
@@ -907,17 +909,17 @@ fn rule_title(title: &str) -> Line<'static> {
     if let Some(rest) = title.strip_prefix(RULE_STUB) {
         Line::from(vec![
             Span::styled(RULE_STUB, style::border()),
-            Span::styled(rest.to_string(), style::strong()),
+            Span::styled(rest.to_string(), style::dim()),
         ])
     } else {
-        Line::styled(title.to_string(), style::strong())
+        Line::styled(title.to_string(), style::dim())
     }
 }
 
 /// The keys a window owns, painted as key-and-sentence pairs between the
-/// rule's air and its closing stub. The text is the hint's own; the hue says
-/// where the fingers go, the same split the badge legend below the rows
-/// makes.
+/// rule's air and its closing stub. The text is the hint's own, and the
+/// split is the bottom row's: `style::key()` for the part the hand reaches
+/// for, `style::dim()` for the sentence that explains it.
 fn rule_hint(hint: &str) -> Line<'static> {
     let (body, tail) = match hint.strip_suffix(" ──") {
         Some(body) => (body, Some(" ──")),
@@ -934,17 +936,16 @@ fn rule_hint(hint: &str) -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
-        // The badge legend beside the rows splits a glyph from its word the
-        // same way: the part the hand reaches for carries the accent hue, the
-        // sentence that explains it stays the pane's own ink. Neither wears
-        // the rule's dim, and `style::key()` is the wrong style here -- its
-        // dimness is the furniture weight a legend's words wear, and a dim
-        // key on a dim rule is a key nobody can read.
+        // A rule's words read the way the bottom row's do: the key is the
+        // heavier end of the pair (`style::key()`: furniture dim plus weight,
+        // and the accent hue where the terminal has colour), and the sentence
+        // beside it is plain furniture dim -- which is the rule's own ink, so
+        // a word here is no louder than the frame it is written on.
         if let Some((key, said)) = item.split_once(' ') {
-            spans.push(Span::styled(key.to_string(), style::rule_key()));
-            spans.push(Span::raw(format!(" {said}")));
+            spans.push(Span::styled(key.to_string(), style::key()));
+            spans.push(Span::styled(format!(" {said}"), style::dim()));
         } else {
-            spans.push(Span::styled(item.to_string(), style::rule_key()));
+            spans.push(Span::styled(item.to_string(), style::key()));
         }
     }
     if let Some(tail) = tail {
@@ -2949,13 +2950,12 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         Some(rest) => {
             let mut spans = vec![Span::styled("─ ", style::border())];
             if phase > 0 {
-                // The quiet cells are the title's own weight, not furniture
-                // dim: the shimmer sits in the pane's rule, and a dim run of
-                // words on a rule a reader is trying to read is the one part
-                // of the frame they cannot make out.
-                spans.extend(style::shimmer_spans(rest, Style::default(), phase));
+                // The quiet cells keep the rule's own dim, which is what every
+                // word on a border wears, and the crest lights its way across
+                // them.
+                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
             } else {
-                spans.push(Span::styled(rest.to_string(), style::strong()));
+                spans.push(Span::styled(rest.to_string(), style::dim()));
             }
             Line::from(spans)
         }

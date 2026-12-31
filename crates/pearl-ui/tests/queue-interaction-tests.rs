@@ -1078,70 +1078,13 @@ fn the_new_line_flash_badge_clears_the_border_style_under_it() {
     }
 }
 
-/// The words a rule carries -- its name, the keys that move the window and the
-/// table of what the badges mean -- are written into a dim grey border, so
-/// each keeps the pane's own ink: a title, a key hint or a badge legend drawn
-/// in the rule's dim grey is the darkest reading on a screen the human is
-/// trying to read.
+/// Every word a rule carries -- its name, the keys that move the window and
+/// the table of what the badges mean -- wears the bottom row's own style: the
+/// rule is furniture, so a name, a sentence and a legend word are all
+/// `style::dim()`, and only the part a hand reaches for is heavier. Nothing
+/// written on a border outshouts the reading the border frames.
 #[rstest]
-fn rule_words_keep_the_pane_ink_and_not_the_border_grey() {
-    let queue = default_queue();
-    let mut app = App::new(queue);
-
-    let drawn = screen(&app, 120, 30);
-    let (y, row) = drawn
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains('\u{256d}'))
-        .expect("the queue's top rule is not on screen");
-    for needle in ["queue 0 of 0", "task", "view"] {
-        let at = row
-            .find(needle)
-            .unwrap_or_else(|| panic!("{needle:?} is not on the queue's top rule: {row:?}"));
-        let x = row[..at].chars().count() as u16;
-        let (fg, style) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
-        assert_eq!(
-            fg,
-            ratatui::style::Color::Reset,
-            "{needle:?} kept the rule's grey foreground: {style:?}"
-        );
-        assert!(
-            !style.contains(ratatui::style::Modifier::DIM),
-            "{needle:?} was drawn as dim as the rule it names: {style:?}"
-        );
-    }
-
-    // The badge legend on the bottom rule wears the same ink as its glyphs.
-    let drawn = screen(&app, 120, 30);
-    let (y, row) = drawn
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains("queued"))
-        .expect("the queue's badge legend is not on screen");
-    let at = row
-        .find("queued")
-        .expect("the legend names the queued badge");
-    let x = row[..at].chars().count() as u16;
-    let (fg, style) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
-    assert_eq!(
-        fg,
-        ratatui::style::Color::Reset,
-        "the badge legend kept the rule's grey foreground: {style:?}"
-    );
-    assert!(
-        !style.contains(ratatui::style::Modifier::DIM),
-        "the badge legend was drawn as dim as the rule it names: {style:?}"
-    );
-    let _ = &mut app;
-}
-
-/// The rule's hint makes the same split the badge legend under the rows does:
-/// the key the hand reaches for is weighted and carries the accent hue, the
-/// sentence beside it stays the pane's own ink, and the rule itself -- its
-/// line and the hint's separators -- is the terminal's own dim, with no grey
-/// slot of ours that lands darker than the words it surrounds.
-#[rstest]
-fn the_rule_hint_weights_its_key_and_dims_only_its_rule() {
+fn the_words_on_a_rule_wear_the_bottom_row_s_dim() {
     let queue = default_queue();
     let app = App::new(queue);
 
@@ -1159,31 +1102,36 @@ fn the_rule_hint_weights_its_key_and_dims_only_its_rule() {
         pearl_ui::cell_style(&app, 120, 30, (x, y as u16))
     };
 
-    let (key_fg, key) = cell("Tab view");
+    // The rule's own name is the rule's own ink.
+    let (name_fg, name) = cell("queue 0 of 0");
     assert!(
-        key.contains(ratatui::style::Modifier::BOLD),
-        "the key on the rule is not weighted: {key:?}"
+        name.contains(ratatui::style::Modifier::DIM),
+        "the name a rule opens with is not the rule's dim: {name:?}"
     );
     assert!(
-        !key.contains(ratatui::style::Modifier::DIM),
-        "the key wears the rule's dimness: {key:?}"
+        !name.contains(ratatui::style::Modifier::BOLD),
+        "the name a rule opens with is weighted like a key: {name:?}"
     );
     assert_eq!(
-        key_fg,
+        name_fg,
         ratatui::style::Color::Reset,
-        "the key kept a colour of ours in a terminal that named none"
+        "the name a rule opens with kept a colour of ours: {name:?}"
     );
 
-    let (word_fg, word) = cell("task");
+    // The sentence beside a key is furniture too.
+    let (said_fg, said) = cell("task");
     assert!(
-        !word.contains(ratatui::style::Modifier::BOLD)
-            && !word.contains(ratatui::style::Modifier::DIM),
-        "the sentence beside the key is weighted or dimmed: {word:?}"
+        said.contains(ratatui::style::Modifier::DIM),
+        "the sentence beside a key is not the rule's dim: {said:?}"
+    );
+    assert!(
+        !said.contains(ratatui::style::Modifier::BOLD),
+        "the sentence beside a key is weighted: {said:?}"
     );
     assert_eq!(
-        word_fg,
+        said_fg,
         ratatui::style::Color::Reset,
-        "the sentence beside the key kept a colour of ours"
+        "the sentence beside a key kept a colour of ours: {said:?}"
     );
 
     let (rule_fg, rule) = cell("\u{2500}");
@@ -1195,6 +1143,169 @@ fn the_rule_hint_weights_its_key_and_dims_only_its_rule() {
         rule_fg,
         ratatui::style::Color::Reset,
         "the rule kept a grey of ours: {rule:?}"
+    );
+
+    // The badge legend under the rows is the same reading, word for word.
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("queued"))
+        .expect("the queue's badge legend is not on screen");
+    let at = row
+        .find("queued")
+        .expect("the legend names the queued badge");
+    let x = row[..at].chars().count() as u16;
+    let (fg, style) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
+    assert!(
+        style.contains(ratatui::style::Modifier::DIM),
+        "a badge legend's word is not the rule's dim: {style:?}"
+    );
+    assert_eq!(
+        fg,
+        ratatui::style::Color::Reset,
+        "a badge legend's word kept a colour of ours: {style:?}"
+    );
+}
+
+/// The one part of a rule that is not plain furniture is the key itself:
+/// `style::key()` is the bottom row's key style, so it keeps the furniture
+/// dim and adds weight, plus the accent hue where the terminal named colour
+/// support. A key is the heavier end of a pair and never the loudest cell on
+/// the screen -- and the legend under the rows reads its glyph the same way.
+#[rstest]
+fn a_key_on_a_rule_wears_the_bottom_row_s_key_style() {
+    let queue = default_queue();
+    let app = App::new(queue);
+
+    let drawn = screen(&app, 120, 30);
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains('\u{256d}'))
+        .expect("the queue's top rule is not on screen");
+    let at = row
+        .find("Tab view")
+        .expect("the rule's hint names the view key");
+    let x = row[..at].chars().count() as u16;
+    let (key_fg, key) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
+    assert!(
+        key.contains(ratatui::style::Modifier::BOLD),
+        "the key on the rule is not weighted: {key:?}"
+    );
+    assert!(
+        key.contains(ratatui::style::Modifier::DIM),
+        "the key on the rule left the bottom row's key style: {key:?}"
+    );
+    assert_eq!(
+        key_fg,
+        ratatui::style::Color::Reset,
+        "the key kept a colour of ours in a terminal that named none"
+    );
+
+    // The badge legend's glyph is read as a key: weight and the same dim.
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("queued"))
+        .expect("the queue's badge legend is not on screen");
+    let at = row
+        .find("queued")
+        .expect("the legend names the queued badge");
+    let at = row[..at]
+        .char_indices()
+        .rev()
+        .nth(1)
+        .map(|(i, _)| i)
+        .expect("the glyph sits before its word");
+    let x = row[..at].chars().count() as u16;
+    let (glyph_fg, glyph) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
+    assert!(
+        glyph.contains(ratatui::style::Modifier::BOLD)
+            && glyph.contains(ratatui::style::Modifier::DIM),
+        "the legend's glyph is not read as a key: {glyph:?}"
+    );
+    assert_eq!(
+        glyph_fg,
+        ratatui::style::Color::Reset,
+        "the legend's glyph kept a colour of ours in a terminal that named none"
+    );
+}
+
+/// A card's border is a border: its name and its footer's words wear the same
+/// furniture dim the bottom row's words wear, and the key on it is the bottom
+/// row's key style. A card no longer opens with its name in the loudest weight
+/// on the screen.
+#[rstest]
+fn a_card_s_border_words_wear_the_bottom_row_s_dim() {
+    let (queue, row) = queued_row("a row to pick a line for");
+    let _ = row;
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let _ = other;
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    assert!(app.picker.is_some(), "l did not open the line picker");
+
+    let (width, height) = (140u16, 24u16);
+    let drawn = screen(&app, width, height);
+    let at = |needle: &str| -> (u16, u16) {
+        let (y, line) = drawn
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(needle))
+            .unwrap_or_else(|| panic!("{needle:?} is not on the drawn card:\n{drawn}"));
+        let x = line[..line.find(needle).unwrap()].chars().count() as u16;
+        (x, y as u16)
+    };
+
+    // The card's opening name is furniture, not a heading.
+    let (x, y) = at("lines");
+    let (name_fg, name) = pearl_ui::cell_style(&app, width, height, (x, y));
+    assert!(
+        name.contains(ratatui::style::Modifier::DIM),
+        "the card's name is not the border's dim: {name:?}"
+    );
+    assert!(
+        !name.contains(ratatui::style::Modifier::BOLD),
+        "the card's name is weighted like a key: {name:?}"
+    );
+    assert_eq!(
+        name_fg,
+        ratatui::style::Color::Reset,
+        "the card's name kept a colour of ours: {name:?}"
+    );
+
+    // A key on that same border is the bottom row's key.
+    let (x, y) = at("⏎/1-9");
+    let (key_fg, key_style) = pearl_ui::cell_style(&app, width, height, (x, y));
+    assert!(
+        key_style.contains(ratatui::style::Modifier::BOLD)
+            && key_style.contains(ratatui::style::Modifier::DIM),
+        "the key on the card's border left the bottom row's key style: {key_style:?}"
+    );
+    assert_eq!(
+        key_fg,
+        ratatui::style::Color::Reset,
+        "the key on the card's border kept a colour of ours in a terminal that named none"
+    );
+
+    // The sentence beside it is furniture, like the row's own words.
+    let (x, y) = at("pick");
+    let (said_fg, said) = pearl_ui::cell_style(&app, width, height, (x, y));
+    assert!(
+        said.contains(ratatui::style::Modifier::DIM),
+        "the sentence beside the card's key is not the border's dim: {said:?}"
+    );
+    assert_eq!(
+        said_fg,
+        ratatui::style::Color::Reset,
+        "the sentence beside the card's key kept a colour of ours: {said:?}"
     );
 }
 
