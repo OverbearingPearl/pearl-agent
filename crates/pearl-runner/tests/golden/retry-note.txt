@@ -1,0 +1,2 @@
+[harness] an earlier attempt at this task failed and was started over: provider: refused (400): the first attempt ends here
+None of its rounds are replayed. Take a different approach from the one that failed.

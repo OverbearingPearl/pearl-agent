@@ -195,14 +195,14 @@ split read off the draft's *shape* -- several lines that each read as an
 instruction, a marked list, a dropped lead-in -- is a guess about intent, so
 the surface opens a split card listing the rows it would make (numbered and cut
 to the card's width with `…`) and places nothing until the human presses
-`Enter`; `Esc` keeps the draft whole as one row (ADR 235). A separator the
+`Enter`; `Esc` keeps the draft whole as one row (ADR 236). A separator the
 author typed is acted on directly.
 
 A row whose text names another line is auto-dispatched when there is nobody to
 ask. A launch with a surface attached asks first: the row stops in `AwaitingInput`
 with a question naming every line it would go to, and only a `y` answer moves or
 fans it out; any other answer keeps it on its own line and the refusal is
-remembered, so the row is asked once (ADR 235). The question is a dispatch
+remembered, so the row is asked once (ADR 236). The question is a dispatch
 question, not a conversation: no round has started, so the answer decides where
 the row runs rather than steering a turn. Routing is free in
 every direction -- baseline to baseline, superproject to submodule and back,

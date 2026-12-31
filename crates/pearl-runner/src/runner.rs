@@ -1875,7 +1875,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
-        let (title, steering, attempt): (String, Vec<String>, u32) = self
+        let (title, steering, attempt, logged): (String, Vec<String>, u32, bool) = self
             .queue
             .get(id)
             .map(|n| {
@@ -1883,6 +1883,7 @@ impl<P: Provider + Sync> Runner<P> {
                     n.title.clone(),
                     n.steering.iter().map(|s| s.text.clone()).collect(),
                     n.attempt,
+                    n.task_logged,
                 )
             })
             .unwrap_or_default();
@@ -1893,7 +1894,21 @@ impl<P: Provider + Sync> Runner<P> {
             self.store.append(EntryRole::User, s)?;
         }
         self.queue.drain_steering(id)?;
-        self.store.append(EntryRole::User, title.clone())?;
+        // The task is written once per attempt. A row that goes on with the
+        // attempt it already has -- a pause resumed, a restart, a row a lost
+        // network interrupted -- must not put its words at the front of the
+        // conversation a second time (ADR 216, ADR 237).
+        if !logged {
+            self.store.append(EntryRole::User, title.clone())?;
+            self.queue.mark_task_logged(id)?;
+        }
+        // The one thing that crosses a restart: what failed, once. A row that
+        // goes on with its own conversation gets no note at all -- its next
+        // request is the one that failed (ADR 237).
+        if let Some(failure) = self.queue.take_retry_note(id) {
+            self.store
+                .append(EntryRole::Note, crate::prompts::retry_note(&failure))?;
+        }
         let session = self.row_session_dir(id);
         if let Some(root) = row_root.as_deref() {
             let _ = pearl_git::worktree::exclude_local(root, ".pearl-sessions/");

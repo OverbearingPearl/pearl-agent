@@ -238,6 +238,25 @@ without any other command."
     )
 }
 
+/// The one line a fresh attempt reads about the failure that ended the last
+/// one.
+///
+/// A row whose work failed starts a conversation of its own (ADR 228): none of
+/// its rounds come back. The failure is still worth one sentence -- the model
+/// does not repeat the mistake it was never told about -- and it is the only
+/// thing carried across (ADR 237).
+///
+/// There is no note for a row that goes on with its own conversation. Its last
+/// request is the request the next round makes, byte for byte, exactly as the
+/// ladder in `ask_with_retry` re-asks a lost socket without a word of its own
+/// (ADR 237).
+pub(crate) fn retry_note(failure: &str) -> String {
+    format!(
+        "[harness] an earlier attempt at this task failed and was started over: {failure}\n\
+None of its rounds are replayed. Take a different approach from the one that failed."
+    )
+}
+
 /// The normal row's rolling-summary envelope, currently copied from FreeHand.
 pub(crate) const NORMAL_SUMMARY_PREFIX: &str = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
 pub(crate) const NORMAL_SUMMARY_SUFFIX: &str = "\n</summary>";
@@ -404,6 +423,10 @@ mod tests {
         assert_eq!(
             oneshot_format_error("bad"),
             include_str!("../tests/golden/oneshot-format-error.txt")
+        );
+        assert_eq!(
+            retry_note("provider: refused (400): the first attempt ends here"),
+            include_str!("../tests/golden/retry-note.txt")
         );
         assert_eq!(
             NORMAL_SUMMARY_PREFIX,
