@@ -467,6 +467,26 @@ impl Node {
                 || self.dispatch_continuation)
     }
 
+    /// Whether the row's title is the person's own words rather than one of
+    /// PEARL's templates.
+    ///
+    /// Every row PEARL opens for itself carries the pointer that opened it --
+    /// `opened_after`, `commit_of`, `split_from`, `carried_from`, `merge_of`,
+    /// `resolve` or `dispatch_continuation` -- and an English title built
+    /// around it. A row with none of those is one a person wrote. `by_human`
+    /// is deliberately not consulted: it marks a row the person took over, and
+    /// a taken-over row keeps PEARL's template title, so it is not a voice to
+    /// quote when a prompt asks which language the person writes in (ADR 242).
+    pub fn typed_by_human(&self) -> bool {
+        self.opened_after.is_none()
+            && self.commit_of.is_none()
+            && self.merge_of.is_none()
+            && self.split_from.is_none()
+            && self.carried_from.is_none()
+            && !self.resolve
+            && !self.dispatch_continuation
+    }
+
     pub fn is_settled(&self) -> bool {
         matches!(
             self.state,

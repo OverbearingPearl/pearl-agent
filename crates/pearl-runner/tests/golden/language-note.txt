@@ -1,0 +1,1 @@
+[harness] The person wrote this work in the language of the words below. Write your prose, your progress updates and your final answer in that language; code, paths and tool arguments stay literal. These are sample words, not a new task: “修复合并冲突”

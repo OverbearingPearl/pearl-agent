@@ -8,6 +8,9 @@ Accepted. Amends
 [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md)
 and
 [214](0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md).
+Amended by
+[242](0242-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md):
+`language_note` and `oneshot_language_clause` join the locked prompt set.
 
 ## Context
 

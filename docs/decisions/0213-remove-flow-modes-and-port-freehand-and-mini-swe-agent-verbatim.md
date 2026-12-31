@@ -13,7 +13,10 @@ Accepted. Supersedes the aggressive/cautious split of
 [220](0220-match-the-oneshot-instance-prompt-to-mini-swe-agent-s-rendered-whitespace.md)
 and [221](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md),
 and by [238](0238-tell-a-fanned-out-child-which-line-it-owns.md): a fanned-out
-child carries one extra note before its own words.
+child carries one extra note before its own words. Amended by
+[242](0242-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md):
+both prompts gain the language rule ADR 168 asked for, quoted from the
+person's own words.
 
 ## Context
 
