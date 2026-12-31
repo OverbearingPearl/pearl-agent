@@ -248,4 +248,5 @@
 | 0249 | [Keep a oneshot row's effort its own and walk the whole ladder](0249-keep-a-oneshot-row-s-effort-its-own-and-walk-the-whole-ladder.md) | Accepted. Amends |
 | 0250 | [Keep the question on the line while the answer is typed](0250-keep-the-question-on-the-line-while-the-answer-is-typed.md) | Accepted. Amends |
 | 0251 | [Keep progress updates interactive and language rules on visible prose](0251-keep-progress-updates-interactive-and-language-rules-on-visible-prose.md) | Accepted. Amends |
+| 0252 | [Ask before splitting on a joining word](0252-ask-before-splitting-on-a-joining-word.md) | Accepted. Amends |
 

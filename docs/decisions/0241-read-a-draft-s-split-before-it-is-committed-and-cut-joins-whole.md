@@ -7,7 +7,10 @@ Date: 2026-12-31
 Accepted. Amends
 [236](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md):
 the splitter no longer cuts a join at its bare punctuation, and the surface
-says what a draft would split into before Enter, not only after it.
+says what a draft would split into before Enter, not only after it. Amended
+by
+[252](0252-ask-before-splitting-on-a-joining-word.md): a split whose boundary
+is a joining word rather than a bare semicolon now asks first.
 
 ## Context
 

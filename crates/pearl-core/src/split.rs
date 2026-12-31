@@ -21,11 +21,11 @@ pub struct Split {
     /// The rows the draft becomes; the whole text as one entry when it does
     /// not split.
     pub tasks: Vec<String>,
-    /// `true` when the boundary was read off the draft's *shape* -- several
-    /// lines that each read as an instruction, a marked list, a lead-in --
-    /// rather than from a separator the author typed. The author wrote `；`
-    /// between two commands on purpose; that two lines are two commands is
-    /// only this module's guess, so a caller may ask before acting on it.
+    /// `true` when the boundary was read off a shape or a joining word rather
+    /// than a bare separator the author typed. Several lines, a marked list,
+    /// or a `然后` / `then` join can all be read as one instruction with an
+    /// aside; only `;` / `；` was written as an explicit boundary, so a caller
+    /// may ask before acting on a guess.
     pub guessed: bool,
 }
 
@@ -51,7 +51,7 @@ pub fn split_draft(text: &str) -> Split {
     let (parts, guessed) = if by_lines.len() >= 2 {
         (by_lines, true)
     } else {
-        (split_on_separators(text), false)
+        split_on_separators(text)
     };
     let mut clean: Vec<String> = parts
         .into_iter()
@@ -121,17 +121,20 @@ fn split_on_lines(text: &str) -> Vec<String> {
 
 /// Split a single line where the author put a semicolon or an explicit
 /// "then/also" join between two instructions. The join itself is cut away;
-/// the punctuation belongs to neither child.
-fn split_on_separators(text: &str) -> Vec<String> {
+/// the punctuation belongs to neither child. Returns whether any cut came
+/// from a joining word rather than a bare separator the author typed.
+fn split_on_separators(text: &str) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut rest = text.trim();
+    let mut guessed = false;
     loop {
         // `to_ascii_lowercase` changes only ASCII bytes, so byte offsets in
         // the folded copy are the same offsets in the original.
         let lowered = rest.to_ascii_lowercase();
-        let Some((at, cut)) = first_separator(rest, &lowered) else {
+        let Some((at, cut, join)) = first_separator(rest, &lowered) else {
             break;
         };
+        guessed |= join;
         let left = rest[..at].trim();
         if !left.is_empty() {
             out.push(left.to_string());
@@ -144,14 +147,16 @@ fn split_on_separators(text: &str) -> Vec<String> {
     if !rest.is_empty() {
         out.push(rest.to_string());
     }
-    out
+    (out, guessed)
 }
 
-/// The first structural separator in `text`: its byte offset and its byte
-/// length. A word join is matched before the bare punctuation it starts with,
-/// so `；然后` is cut whole rather than leaving `然后` at the head of the next
-/// row. A mark inside a quotation, a code span or one word splits nothing.
-fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
+/// The first structural separator in `text`: its byte offset, its byte
+/// length, and whether it is a joining-word guess rather than a bare
+/// separator the author typed. A word join is matched before the bare
+/// punctuation it starts with, so `；然后` is cut whole rather than leaving
+/// `然后` at the head of the next row. A mark inside a quotation, a code span
+/// or one word splits nothing.
+fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize, bool)> {
     const JOINS: [&str; 20] = [
         "，然后",
         "。然后",
@@ -238,13 +243,13 @@ fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
         let tail = &text[at..];
         for join in JOINS {
             if tail.starts_with(join) {
-                return Some((at, join.len()));
+                return Some((at, join.len(), true));
             }
         }
         let tail = &lowered[at..];
         for join in EN_JOINS {
             if tail.starts_with(join) {
-                return Some((at, join.len()));
+                return Some((at, join.len(), true));
             }
         }
         if ch == ';' || ch == '；' {
@@ -265,7 +270,7 @@ fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
                     continue;
                 }
             }
-            return Some((at, ch.len_utf8()));
+            return Some((at, ch.len_utf8(), false));
         }
     }
     None
@@ -454,6 +459,27 @@ mod tests {
         assert_eq!(
             split_tasks("修 oneshot bug；深挖 Windows 问题"),
             vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+    }
+
+    #[test]
+    fn a_joining_word_is_a_guess_while_a_bare_semicolon_is_not() {
+        let semi = split_draft("修 oneshot bug；深挖 Windows 问题");
+        assert_eq!(semi.tasks, vec!["修 oneshot bug", "深挖 Windows 问题"]);
+        assert!(
+            !semi.guessed,
+            "a separator the author typed was treated as a guess"
+        );
+
+        let joined = split_draft("修 oneshot bug，然后深挖 Windows 问题");
+        assert_eq!(joined.tasks, vec!["修 oneshot bug", "深挖 Windows 问题"]);
+        assert!(joined.guessed, "a joining word was acted on without asking");
+
+        let english = split_draft("fix the parser, then audit the installer");
+        assert_eq!(english.tasks, vec!["fix the parser", "audit the installer"]);
+        assert!(
+            english.guessed,
+            "an English join was acted on without asking"
         );
     }
 

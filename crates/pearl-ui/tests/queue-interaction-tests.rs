@@ -5429,7 +5429,7 @@ fn cycling_the_oneshot_model_carries_its_endpoint_and_places_it_on_the_row() {
 }
 
 #[rstest]
-fn a_typed_task_that_names_two_commands_lands_as_two_rows_in_order() {
+fn a_typed_task_that_names_two_commands_asks_before_landing_as_two_rows() {
     let mut app = App::new(default_queue());
     app.handle_key(key(KeyCode::Char('a')));
     app.mode = Mode::Input(Input::new(
@@ -5438,6 +5438,20 @@ fn a_typed_task_that_names_two_commands_lands_as_two_rows_in_order() {
     ));
     app.handle_key(key(KeyCode::Enter));
 
+    // A joining word is the splitter's reading, not a separator typed as a
+    // boundary, so the card opens and the queue stays untouched until yes.
+    assert!(
+        app.queue.view().is_empty(),
+        "a joined draft landed before the human answered: {:?}",
+        app.queue.view()
+    );
+    assert_eq!(
+        app.picker_rows(),
+        vec!["修 oneshot bug", "深挖 Windows 问题"],
+        "the card did not list the rows the join would make"
+    );
+
+    app.handle_key(key(KeyCode::Enter));
     let titles: Vec<String> = app
         .queue
         .view()
