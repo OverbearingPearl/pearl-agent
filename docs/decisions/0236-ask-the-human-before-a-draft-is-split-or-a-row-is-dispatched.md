@@ -12,6 +12,10 @@ the human before a row is placed. Amends
 targets any baseline, but a launch with a surface asks first. Amended by
 [238](0238-tell-a-fanned-out-child-which-line-it-owns.md): a child a dispatch
 fanned onto another line reads a note naming its own line before its words.
+Amended by
+[241](0241-read-a-draft-s-split-before-it-is-committed-and-cut-joins-whole.md):
+the splitter no longer cuts a join at its bare punctuation, and the surface says
+what a draft would split into before Enter, not only after it.
 
 ## Context
 

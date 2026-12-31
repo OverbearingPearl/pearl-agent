@@ -237,4 +237,5 @@
 | 0238 | [Tell a fanned-out child which line it owns](0238-tell-a-fanned-out-child-which-line-it-owns.md) | Accepted. Amends |
 | 0239 | [Give a rule's keys the accent hue and its border the terminal's own dim](0239-give-a-rule-s-keys-the-accent-hue-and-its-border-the-terminal-s-own-dim.md) | Accepted. Amends |
 | 0240 | [Drop a mouse escape tail in a focused draft](0240-drop-a-mouse-escape-tail-in-a-focused-draft.md) | Accepted. Extends |
+| 0241 | [Read a draft's split before it is committed and cut joins whole](0241-read-a-draft-s-split-before-it-is-committed-and-cut-joins-whole.md) | Accepted. Amends |
 
