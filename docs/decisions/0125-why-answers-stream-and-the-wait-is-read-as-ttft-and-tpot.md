@@ -4,7 +4,7 @@ Date: 2026-12-20
 
 ## Status
 
-Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md).
+Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md), and by [247](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) on the failure after the first delta: that one is asked again once.
 
 ## Context
 
@@ -53,7 +53,10 @@ averages rather than counted as zero. TPOT is `gen_ms / down` in ms/token;
 the session mean is taken from the Gauge's measured charges.
 
 The runner retries only before the first delta; once content has arrived a
-failure ends the round rather than sending a second billed request. The
+failure ends the round rather than sending a second billed request. Amended
+2026-12-31 by [247](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md):
+a broken wire after the first delta is asked again once, and the round it lost
+is billed. The
 timeout stays per attempt (`REQUEST_TIMEOUT_SECS`) and cancellation keeps its
 existing semantics (the completion is awaited and billed, then the answer is
 discarded if the row was halted). `btw` streams on the same helper. Incremental

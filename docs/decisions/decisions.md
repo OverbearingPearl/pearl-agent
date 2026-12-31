@@ -121,7 +121,7 @@
 | 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
 | 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md), [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md) and [233](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md). |
 | 0124 | [Why a row states a price without a gate](0124-why-a-row-states-a-price-without-a-gate.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
-| 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md). |
+| 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md), and by [247](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) on the failure after the first delta: that one is asked again once. |
 | 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
 | 0127 | [A task reads the live surface and a new build replays it](0127-a-task-reads-the-live-surface-and-a-new-build-replays-it.md) | Accepted |
 | 0128 | [Why a commit hook's own caches are inside the write root and a sandbox is never nested](0128-why-a-commit-hook-s-own-caches-are-inside-the-write-root-and-a-sandbox-is-never-nested.md) | Accepted |
@@ -229,7 +229,7 @@
 | 0230 | [Send a oneshot row's model to the endpoint its candidate names](0230-send-a-oneshot-row-s-model-to-the-endpoint-its-candidate-names.md) | Accepted |
 | 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted |
 | 0232 | [Split a typed draft into the rows it names](0232-split-a-typed-draft-into-the-rows-it-names.md) | Accepted. Amended by |
-| 0233 | [Wait a minute out before a lost network fails a row](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md) | Accepted. |
+| 0233 | [Wait a minute out before a lost network fails a row](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md) | Accepted. Amended by [247](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) |
 | 0234 | [Clip a working round's line beside its bill and frame its progress sentence](0234-clip-a-working-round-s-line-beside-its-bill-and-frame-its-progress-sentence.md) | Accepted |
 | 0235 | [Record a oneshot row's rounds the way a normal row's are recorded](0235-record-a-oneshot-row-s-rounds-the-way-a-normal-row-s-are-recorded.md) | Accepted |
 | 0236 | [Ask the human before a draft is split or a row is dispatched](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md) | Accepted. Amends |
@@ -243,4 +243,5 @@
 | 0244 | [Hold the row on a dispatch question and never route a row PEARL wrote](0244-hold-the-row-on-a-dispatch-question-and-never-route-a-row-pearl-wrote.md) | Accepted. Amends |
 | 0245 | [Keep the line of a row waiting on an answer in the running view](0245-keep-the-line-of-a-row-waiting-on-an-answer-in-the-running-view.md) | Accepted. Amends |
 | 0246 | [Give a Windows row its own read grant, a cmd shim editor and a lockless status poll](0246-give-a-windows-row-its-own-read-grant-a-cmd-shim-editor-and-a-lockless-status-poll.md) | Accepted. Amends |
+| 0247 | [Retry a mid-stream break once and bill the round it lost](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) |
 
