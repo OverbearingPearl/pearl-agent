@@ -35,6 +35,19 @@ const OS_STATE: &[&str] = &[".DS_Store", "Thumbs.db", "ehthumbs.db", "desktop.in
 /// names an exception: `.pearl-*` is scratch, and the `pearl-*` records are
 /// the conversation log, its lock, index, queue journal and failure record.
 pub fn pearl_runtime(name: &str) -> bool {
+    // Windows filesystems fold case, so `.PEARL-OUT` and `PEARL-LOG.JSONL`
+    // name the same files there. Unix keeps the exact spelling.
+    #[cfg(windows)]
+    {
+        return pearl_runtime_exact(&name.to_ascii_lowercase());
+    }
+    #[cfg(not(windows))]
+    {
+        pearl_runtime_exact(name)
+    }
+}
+
+fn pearl_runtime_exact(name: &str) -> bool {
     name.starts_with(".pearl-")
         || matches!(
             name,
@@ -52,8 +65,24 @@ pub fn pearl_runtime(name: &str) -> bool {
 /// Whether a name is machinery rather than work. Kept here so discovery,
 /// baselines, copies and landings share one answer instead of each carrying
 /// a copy of the lists.
+///
+/// Windows filesystems fold case, so `Target`, `NODE_MODULES` and `Thumbs.DB`
+/// are the same directories as the spellings in the lists there. Unix keeps
+/// its case-exact match.
 pub fn skip_name(name: &str) -> bool {
-    SKIP_DIRS.contains(&name) || OS_STATE.contains(&name) || pearl_runtime(name)
+    listed(name, SKIP_DIRS, cfg!(windows))
+        || listed(name, OS_STATE, cfg!(windows))
+        || pearl_runtime(name)
+}
+
+/// Whether `name` equals an entry in `list`. With `fold_case` the ASCII case
+/// is ignored, which is how Windows decides two names are one file.
+fn listed(name: &str, list: &[&str], fold_case: bool) -> bool {
+    if fold_case {
+        list.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+    } else {
+        list.contains(&name)
+    }
 }
 
 /// A file's size and modification time, enough to tell whether an ignore file
