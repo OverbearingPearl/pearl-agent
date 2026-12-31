@@ -4,7 +4,10 @@ Date: 2026-12-25
 
 ## Status
 
-Accepted
+Superseded by
+[253](0253-search-regex-context-and-file-names-without-closing-bash.md):
+search now supports an explicit regex mode, context lines and file lookup; bash
+remains available.
 
 ## Context
 

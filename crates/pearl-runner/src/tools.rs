@@ -859,7 +859,21 @@ impl ToolRegistry {
             ToolSpec::new(
                 "search",
                 crate::prompts::SEARCH_ABOUT,
-                json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string", "description": "literal text to find"},
+                        "pattern": {"type": "string", "description": "alias for text; with regex true, a regular expression"},
+                        "regex": {"type": "boolean", "description": "treat text/pattern as a regular expression"},
+                        "path": {"type": "string", "description": "file or directory to search, relative to the workspace root"},
+                        "glob": {"type": "string", "description": "limit searched files to a name/path glob"},
+                        "name": {"type": "string", "description": "find files by name/path glob when text is omitted"},
+                        "ignore_case": {"type": "boolean"},
+                        "context": {"type": "integer", "description": "lines before and after each match"},
+                        "before": {"type": "integer", "description": "lines before each match"},
+                        "after": {"type": "integer", "description": "lines after each match"}
+                    }
+                }),
             ),
         ];
         if self.policy != Policy::ReadOnly {

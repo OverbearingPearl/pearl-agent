@@ -4,7 +4,7 @@ Date: 2026-11-27
 
 ## Status
 
-Accepted, amended by [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md)
+Accepted, amended by [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md), and amended by [253](0253-search-regex-context-and-file-names-without-closing-bash.md): search now accepts an explicit `regex: true` and no longer refuses regex syntax.
 
 ## Context
 

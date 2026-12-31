@@ -24,6 +24,16 @@ fn arg_str(args: &Value, key: &str) -> Result<String, ToolError> {
         .ok_or_else(|| ToolError::Rejected(format!("missing argument `{key}`")))
 }
 
+/// A string argument that may be left out, with a wrong type still refused
+/// rather than silently read as absent.
+fn arg_opt_str(args: &Value, key: &str) -> Result<Option<String>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(ToolError::Rejected(format!("`{key}` must be a string"))),
+    }
+}
+
 /// Read a run of lines from a file inside the workspace.
 pub struct ReadTool<'a> {
     pub workspace: &'a Workspace,
@@ -310,46 +320,108 @@ impl<'a> SearchTool<'a> {
     }
 }
 
+/// The answer for a path the scope hid: say which path and how to widen it.
+fn outside_discovery(within: Option<&str>) -> ToolOutput {
+    let named = within.unwrap_or_default();
+    ToolOutput::ok(format!(
+        "{named:?} is outside discovery: it is git-ignored or operational; \
+         press X at the surface to include a path, or name a file inside it"
+    ))
+}
+
+/// The closing note that names how many paths the scope hid.
+fn skipped_note(skipped: usize) -> String {
+    format!(
+        "; {} hidden path{} skipped by the scope (name a file directly, or press X to include a path)",
+        skipped,
+        if skipped == 1 { "" } else { "s" }
+    )
+}
+
 impl Tool for SearchTool<'_> {
     fn name(&self) -> &str {
         "search"
     }
     fn description(&self) -> &str {
-        "Find lines containing text, across the workspace."
+        "Find text lines or files across the workspace."
     }
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         // `text` is the documented field; `pattern` is the name every other
         // search tool gives it, and a model that reaches for it meant the
         // same question. Accept both rather than costing a round to correct.
-        let pattern = match arg_str(&args, "text") {
-            Ok(text) => text,
-            Err(missing) => args
-                .get("pattern")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .ok_or(missing)?,
+        let pattern = match arg_opt_str(&args, "text")? {
+            Some(text) => Some(text),
+            None => arg_opt_str(&args, "pattern")?,
         };
-        let within = args.get("path").and_then(Value::as_str).map(str::to_string);
+        let within = arg_opt_str(&args, "path")?;
+        let glob = arg_opt_str(&args, "glob")?;
+        let name = arg_opt_str(&args, "name")?;
         let ignore_case = args
             .get("ignore_case")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let names = args.get("glob").and_then(Value::as_str).map(str::to_string);
-        let found = search::lines_with_scope(
-            self.workspace.root(),
-            within.as_deref(),
-            &pattern,
+        let regex = args.get("regex").and_then(Value::as_bool).unwrap_or(false);
+        let context = arg_num(&args, "context").map(|n| n.min(search::MAX_CONTEXT));
+        let before = arg_num(&args, "before")
+            .map(|n| n.min(search::MAX_CONTEXT))
+            .or(context)
+            .unwrap_or(0);
+        let after = arg_num(&args, "after")
+            .map(|n| n.min(search::MAX_CONTEXT))
+            .or(context)
+            .unwrap_or(0);
+        let root = self.workspace.root();
+
+        // With no text to match, a name or glob is a file lookup. This is the
+        // same walk as a text search and obeys the same scope.
+        let Some(pattern) = pattern else {
+            let Some(lookup) = name.or(glob) else {
+                return Err(ToolError::Rejected(String::from(
+                    "search needs `text`/`pattern` to find lines, or `name` to find files",
+                )));
+            };
+            let found = search::files_with_scope(
+                root,
+                within.as_deref(),
+                &lookup,
+                ignore_case,
+                &self.scope,
+            )?;
+            if found.total == 0 {
+                if found.within_hidden {
+                    return Ok(outside_discovery(within.as_deref()));
+                }
+                let mut said = format!("no files match {lookup:?} ({} files walked)", found.files);
+                if found.skipped > 0 {
+                    said.push_str(&skipped_note(found.skipped));
+                }
+                return Ok(ToolOutput::ok(said));
+            }
+            let mut out = found.paths.join("\n");
+            out.push('\n');
+            if found.total > found.paths.len() {
+                out.push_str(&format!(
+                    "\u{2026} {} more files; narrow the name or search one path\n",
+                    found.total - found.paths.len()
+                ));
+            }
+            return Ok(ToolOutput::ok(out));
+        };
+
+        let names = glob.or(name);
+        let query = search::Query {
+            within: within.as_deref(),
+            pattern: &pattern,
+            regex,
             ignore_case,
-            names.as_deref(),
-            &self.scope,
-        )?;
+            files: names.as_deref(),
+            before,
+            after,
+        };
+        let found = search::lines_with_query(root, &query, &self.scope)?;
         if found.total == 0 {
             if found.within_hidden {
-                let named = within.as_deref().unwrap_or_default();
-                return Ok(ToolOutput::ok(format!(
-                    "{named:?} is outside discovery: it is git-ignored or operational; \
-                     press X at the surface to include a path, or name a file inside it"
-                )));
+                return Ok(outside_discovery(within.as_deref()));
             }
             let among = match &names {
                 Some(glob) => format!(" in files matching {glob:?}"),
@@ -362,21 +434,20 @@ impl Tool for SearchTool<'_> {
             if found.files == 0 && names.is_some() {
                 said.push_str("; the glob matched no files");
             }
+            if !regex && search::looks_like_regex(&pattern) {
+                said.push_str("; if this was a regular expression, pass `regex: true`");
+            }
             if found.skipped > 0 {
-                said.push_str(&format!(
-                    "; {} hidden path{} skipped by the scope (name a file directly, or press X to include a path)",
-                    found.skipped,
-                    if found.skipped == 1 { "" } else { "s" }
-                ));
+                said.push_str(&skipped_note(found.skipped));
             }
             return Ok(ToolOutput::ok(said));
         }
         let mut out = found.hits.join("\n");
         out.push('\n');
-        if found.total > found.hits.len() {
+        if found.total > found.shown {
             out.push_str(&format!(
                 "\u{2026} {} more matches; narrow the text or search one path\n",
-                found.total - found.hits.len()
+                found.total - found.shown
             ));
         }
         Ok(ToolOutput::ok(out))

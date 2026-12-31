@@ -1,1 +1,1 @@
-Find literal text across the workspace as path:line:text; optional `path`, `glob` (`*.rs` by file name; `crates/**/*.rs` by path), `ignore_case`. Honors .gitignore and skips ignored directories.
+Find literal text with `text` (or `pattern`) or files with `name` when no text is given. Text hits are `path:line:text`; set `regex` for a regular expression, and `before`/`after` (or `context`) for surrounding lines shown as `path-line-text`. Optional `path`, `glob` (`*.rs` by file name; `crates/**/*.rs` by path), `ignore_case`. Honors .gitignore and skips ignored directories.

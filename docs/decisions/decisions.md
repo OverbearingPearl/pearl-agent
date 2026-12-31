@@ -33,7 +33,7 @@
 | 0031 | [Why pearl's own state is not part of a baseline](0031-why-pearl-s-own-state-is-not-part-of-a-baseline.md) | Amended by ADR 46 |
 | 0032 | [Why a before-image waits on disk](0032-why-a-before-image-waits-on-disk.md) | Accepted. Amended by [66](0066-why-the-row-is-the-unit-of-undo.md): |
 | 0033 | [Why a snapshot carries the list and not the work](0033-why-a-snapshot-carries-the-list-and-not-the-work.md) | Accepted |
-| 0034 | [Why search matches text and not a pattern](0034-why-search-matches-text-and-not-a-pattern.md) | Accepted, amended by [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) |
+| 0034 | [Why search matches text and not a pattern](0034-why-search-matches-text-and-not-a-pattern.md) | Accepted, amended by [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md), and amended by [253](0253-search-regex-context-and-file-names-without-closing-bash.md): search now accepts an explicit `regex: true` and no longer refuses regex syntax. |
 | 0035 | [Why an unchanged file is recognised by its timestamp](0035-why-an-unchanged-file-is-recognised-by-its-timestamp.md) | Accepted |
 | 0036 | [Why an older tool output is a line and not a summary](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0037 | [Why the fold point is three eighths of the window](0037-why-the-fold-point-is-three-eighths-of-the-window.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -162,7 +162,7 @@
 | 0163 | [Drop the upper-case effort and window pickers](0163-drop-the-upper-case-effort-and-window-pickers.md) | Accepted |
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amended by |
-| 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
+| 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Superseded by |
 | 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md), |
 | 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted. The clause this record put in the ground was dropped when the port |
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
@@ -249,4 +249,5 @@
 | 0250 | [Keep the question on the line while the answer is typed](0250-keep-the-question-on-the-line-while-the-answer-is-typed.md) | Accepted. Amends |
 | 0251 | [Keep progress updates interactive and language rules on visible prose](0251-keep-progress-updates-interactive-and-language-rules-on-visible-prose.md) | Accepted. Amends |
 | 0252 | [Ask before splitting on a joining word](0252-ask-before-splitting-on-a-joining-word.md) | Accepted. Amends |
+| 0253 | [Search regex, context and file names without closing bash](0253-search-regex-context-and-file-names-without-closing-bash.md) | Accepted. Amends |
 

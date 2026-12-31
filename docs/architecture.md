@@ -192,11 +192,13 @@ row per task on the line the draft named. The split is read locally from the
 text, never from a model round, and keeps the children in the author's order
 (ADR 232). Fenced code, wrapped prose and staged pictures stay one row. A
 split read off the draft's *shape* -- several lines that each read as an
-instruction, a marked list, a dropped lead-in -- is a guess about intent, so
-the surface opens a split card listing the rows it would make (numbered and cut
-to the card's width with `…`) and places nothing until the human presses
-`Enter`; `Esc` keeps the draft whole as one row (ADR 236). A separator the
-author typed is acted on directly.
+instruction, a marked list, a dropped lead-in -- or off a joining word like
+`然后` / `then` is a guess about intent, so the surface opens a split card
+listing the rows it would make (numbered and cut to the card's width with `…`)
+and places nothing until the human presses `Enter`; `Esc` keeps the draft
+whole as one row (ADRs 236, 252). A bare `;` / `；` the author typed as a
+separator is acted on directly, and the draft hint says which reading is
+coming before Enter (ADR 241).
 
 A row whose text names another line is auto-dispatched when there is nobody to
 ask. A launch with a surface attached asks first: the row stops in `AwaitingInput`
@@ -2038,21 +2040,26 @@ for `grep`, `sed` and `head`. The row names the range: `read src/x.rs:1200-1399`
 `search` is the other half of that habit: the same log held 166 `grep`
 invocations. It returns `path:line:text` across the workspace, skipping git's
 ignored paths and the operational directories (`.git`, `target`, `node_modules`,
-`dist`, `.cache`), capped at 100 matches and 6 KiB with the rest counted. It
-takes `text` (also accepted as `pattern`) and an optional `glob`; a glob with no
-`/` matches the file name, so `*.rs` finds nested files, while a glob with `/`
+`dist`, `.cache`), capped at 100 rows and 6 KiB with the rest counted. `text`
+(also accepted as `pattern`) is literal by default, with a leading `^`
+anchoring at column zero. `regex: true` compiles it as a regular expression and
+refuses an invalid one with the reason. `before` and `after` (or a shared
+`context`) add surrounding lines as `path-line-text`, so a hit can be read with
+its neighbours without a second call; context rows share the row and byte
+budgets but are not counted as matches. With no text, `name` lists files whose
+relative path answers to a name/path glob or contains a plain name, through the
+same scope. An optional `glob` narrows searched files: a glob with no `/`
+matches the file name, so `*.rs` finds nested files, while a glob with `/`
 matches the workspace-relative path, where `**` spans any number of directories
 (`crates/**/*.rs`) (ADR 162). A glob that matches no file says so instead of
-reporting a clean workspace. The
-same scope is read by a baseline and by the copy a child gets, so what cannot
-be found is also not captured or copied. A person can put one ignored path back
-with `X` and a typed path, or take it back out with a leading `-`; the first
-line carries `scope+N` while that many exceptions stand (the default needs no
-furniture) (ADR 59). It matches text,
-not a pattern -- a leading `^`
-anchors at column zero, a dot is a dot, and anything else a regex engine owns is
-refused with the door that does it (ADR 34). Finding and reading are offered to
-the model as the cheaper doors, and the descriptions say why.
+reporting a clean workspace. The same scope is read by a baseline and by the
+copy a child gets, so what cannot be found is also not captured or copied. A
+person can put one ignored path back with `X` and a typed path, or take it back
+out with a leading `-`; the first line carries `scope+N` while that many
+exceptions stand (the default needs no furniture) (ADR 59). Finding and reading
+are offered to the model as the cheaper doors, while bash remains available for
+commands that genuinely need a shell; the descriptions say what each door does
+(ADRs 34, 253).
 
 **The file tools keep the policy themselves.** The shell is confined by the OS;
 `write` and `edit` run inside this process, so a `read-only` launch used to be

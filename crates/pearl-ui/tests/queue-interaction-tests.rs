@@ -5664,6 +5664,19 @@ fn a_draft_that_would_split_says_so_while_it_is_typed() {
         drawn.contains("2 rows -- ⏎ asks first"),
         "a shape-read split did not say it would ask:\n{drawn}"
     );
+
+    // A joining word is a guess too, even though it is prose rather than
+    // the draft's line shape, and the hint must not promise a direct split.
+    let mut joined = App::new(default_queue());
+    joined.mode = Mode::Input(Input::new(
+        InputKind::Append,
+        "修 oneshot bug，然后深挖 Windows 问题",
+    ));
+    let drawn = screen(&joined, 100, 24);
+    assert!(
+        drawn.contains("2 rows -- ⏎ asks first"),
+        "a join-read split promised a direct split:\n{drawn}"
+    );
 }
 
 #[rstest]

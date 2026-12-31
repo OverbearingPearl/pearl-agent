@@ -51,6 +51,7 @@ clap = { version = "4", features = ["derive"] }
 rstest = "0.29"
 jiff = "1"
 tempfile = "3"
+regex = "1"
 
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 

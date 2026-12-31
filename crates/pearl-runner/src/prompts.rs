@@ -21,7 +21,7 @@ pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appen
 /// It is not a checkpoint and does not ask the model to report a plan back.
 pub(crate) const NORMAL_PROGRESS: &str = "\n## Progress updates\nBefore your first tool call, state in one sentence what you are about to do. While working, give short updates at key moments: when you find something, change direction, or hit a blocker. Brief is good; silent is not. One sentence per update is almost always enough.\nShare useful findings, decisions and next steps, not your internal deliberation. Group related operations into one update rather than narrating each tool call. Do not invent progress or repeat an update when nothing has changed.\nBefore a lengthy operation, briefly say what you are doing and why. If work remains, include your update with the next tool call in the same response: a reply without a tool call ends your turn. Finish with the result, not a promise to keep working.\n";
 
-const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash. Read only the range you need and do not rescan a large file or log with a fresh script.";
+const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: read pages a range, search finds literal or regex text with context or files by name, and their answers are bounded and keep the context small. Use bash when a command genuinely needs it; do not rescan a large file or log with a fresh script.";
 const READ_ONLY_GUIDE: &str =
     "Use read to inspect files: its answer is bounded and keeps the context small.";
 const BASH_GUIDE: &str = "Use bash to run commands. Each bash call starts in the workspace root: prefer relative paths and avoid cd unless a command must leave the root; keep command output small.";
@@ -423,10 +423,10 @@ pub(crate) fn oneshot_summary_message(summary: &str) -> String {
 }
 
 /// The normal-row structured tool descriptions.
-pub(crate) const READ_ABOUT: &str = "Read text files under the workspace root as numbered lines. Pass `paths` to read several in one call. Pass `seq` to read one entry from this directory's log by its number instead of a file path.";
+pub(crate) const READ_ABOUT: &str = "Read text files under the workspace root as numbered lines; use `offset` and `limit` to page a long file, and `paths` to read several in one call. Pass `seq` to read one entry from this directory's log by its number instead of a file path.";
 pub(crate) const LOOK_ABOUT: &str =
     "Look again at a picture this row carries; pass its `label` or `name`.";
-pub(crate) const SEARCH_ABOUT: &str = "Find literal text across the workspace as path:line:text; optional `path`, `glob` (`*.rs` by file name; `crates/**/*.rs` by path), `ignore_case`. Honors .gitignore and skips ignored directories.";
+pub(crate) const SEARCH_ABOUT: &str = "Find literal text with `text` (or `pattern`) or files with `name` when no text is given. Text hits are `path:line:text`; set `regex` for a regular expression, and `before`/`after` (or `context`) for surrounding lines shown as `path-line-text`. Optional `path`, `glob` (`*.rs` by file name; `crates/**/*.rs` by path), `ignore_case`. Honors .gitignore and skips ignored directories.";
 pub(crate) const EDIT_ABOUT: &str =
     "Replace unique anchors in a file, atomically; pass `edits` to batch changes.";
 pub(crate) const WRITE_ABOUT: &str = "Write a whole file at a path from the workspace root (a relative name, or an absolute path inside the root).";

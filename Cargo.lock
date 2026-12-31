@@ -2041,6 +2041,7 @@ version = "0.20.1"
 dependencies = [
  "pearl-core",
  "pearl-git",
+ "regex",
  "rstest",
  "serde",
  "serde_json",
