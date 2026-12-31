@@ -497,8 +497,8 @@ const VERBS: &[Verb] = &[
         keys: "␛",
         row: Some("␛ put back"),
         tail: false,
-        en: "close whatever is open -- a prompt, a list, a screen, or the answer beside the work",
-        zh: "关闭当前打开的内容：输入行、选择清单、整屏，或工作旁边的回答",
+        en: "close whatever is open -- a prompt, a list, a screen, or the answer beside the work; on a question the line is showing, put that question down for good while the row keeps it",
+        zh: "关闭当前打开的内容：输入行、选择清单、整屏，或工作旁边的回答；线上一行正在显示的问题，按 ␛ 把它从线上收走，行本身仍保留该问题",
     },
     Verb {
         group: "look",
@@ -1258,6 +1258,12 @@ pub struct App {
     /// Questions the human has already put down. A task that asks again on the
     /// next frame would take the line back from someone who refused it once.
     declined: Vec<pearl_core::NodeId>,
+    /// The row whose question the surface last put on the line itself. The
+    /// notice is only a copy of a question the row already carries: clearing
+    /// the line must not have the next frame put the same question straight
+    /// back, and nothing else on the screen may take it down either, or a
+    /// question nobody read would look like one nobody asked.
+    asked_on_line: Option<pearl_core::NodeId>,
     /// The whole legend on a screen of its own, for a window too narrow to
     /// carry it and for a human who wants to read it once.
     /// How many rows a page is in each window. A page is what the drawing
@@ -1612,6 +1618,7 @@ impl App {
             pending_copy: None,
             pending_edit: false,
             declined: Vec::new(),
+            asked_on_line: None,
             queue_page: std::cell::Cell::new(10),
             list_top: std::cell::Cell::new(0),
             report_page: std::cell::Cell::new(10),

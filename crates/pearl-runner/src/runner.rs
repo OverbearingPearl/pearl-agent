@@ -1449,11 +1449,19 @@ impl<P: Provider + Sync> Runner<P> {
         // row. Targets in this row's dispatch lineage or already carrying the
         // same work in its chain are skipped, so the same work cannot be sent
         // round a loop. The origin checkout's own paths still win (ADR 195).
+        // A row whose words PEARL itself wrote -- a commit of another row's
+        // paths, a sync-resolve of a merge -- carries the names of the files
+        // and lines it has to touch, not a request to move the work: routing it
+        // by that text sent a commit row for the winnow submodule to the winnow
+        // line. Those rows stay where they were opened.
         let routed_already = self.queue.get(id).is_some_and(|node| {
             node.dispatch_group.is_some()
                 || node.split_from.is_some()
                 || node.dispatch_continuation
                 || !node.dispatch_lineage.is_empty()
+                || node.commit_of.is_some()
+                || node.commit_only
+                || node.resolve
         });
         if workspace.is_none() && self.row_oneshot.is_none() && !routed_already {
             let origin = self.queue.line_of(id);
@@ -1589,30 +1597,42 @@ impl<P: Provider + Sync> Runner<P> {
             // row on its own line and never asks again. A launch with no
             // surface has nobody to answer, so it keeps auto-dispatching.
             if origin_work.is_none() && !targets.is_empty() {
-                let replied = self.queue.take_dispatch_reply(id);
                 let declined = self
                     .queue
                     .get(id)
                     .is_some_and(|node| node.dispatch_declined);
                 let at_surface = self.surface.is_some();
-                let yes = match (&replied, declined, at_surface) {
-                    (_, true, _) => false,
-                    (Some(reply), _, _) => answers_yes(reply),
-                    (None, _, true) => {
+                // The question is asked once per row: a refusal is remembered,
+                // and so is the answer the row was already given before a
+                // restart put it back on the queue.
+                let mut answered = self.queue.take_dispatch_reply(id);
+                let yes = match (declined, &answered, at_surface) {
+                    (true, _, _) => false,
+                    (_, Some(reply), _) => answers_yes(reply),
+                    (false, None, true) => {
+                        // The row is held here for as long as the question
+                        // stands, the way a row that asked through the tool
+                        // waits: the lane and the line stay busy, so no later
+                        // row on this line runs while the human reads it.
                         let names: Vec<&str> =
                             targets.iter().map(|(_, name)| name.as_str()).collect();
                         let question = dispatch_question(&names, targets.len());
-                        let _ = self.queue.ask_dispatch(id, question);
-                        return Ok(RowStep::Asked(id));
+                        let reply = match self.wait_for_dispatch(id, &question).await {
+                            Some(reply) => reply,
+                            None => return Ok(RowStep::Asked(id)),
+                        };
+                        let yes = answers_yes(&reply);
+                        answered = Some(reply);
+                        yes
                     }
-                    (None, _, false) => true,
+                    (false, None, false) => true,
                 };
                 if !yes {
                     let names: Vec<&str> = targets.iter().map(|(_, name)| name.as_str()).collect();
                     if !declined {
                         self.queue.decline_dispatch(id);
                     }
-                    let notice = match &replied {
+                    let notice = match &answered {
                         Some(_) => format!(
                             "git: the human kept this row on its line instead of dispatching to {}",
                             names.join(", ")
@@ -2018,6 +2038,36 @@ impl<P: Provider + Sync> Runner<P> {
                     self.asking = None;
                     return String::from("ask: the task ended before the question was answered");
                 }
+            }
+        }
+    }
+
+    /// Ask the human whether to dispatch this row, and wait on the row until
+    /// they answer.
+    ///
+    /// A dispatch happens inside the runner, where there is no card to show, so
+    /// the question stands on the row through the queue's own question state --
+    /// the same state the `ask` tool's question stands in -- and the runner
+    /// stays on this row until the answer arrives. Staying is the whole point:
+    /// the row is what the lane and its line are holding, so the line cannot
+    /// run another row past an unanswered question about where this belongs.
+    ///
+    /// `Some(reply)` is the human's words; `None` means the row was taken away
+    /// before anyone answered, or the question could not be put to them at all.
+    /// Either way the row stays on its own line and is not asked again: a
+    /// question a human walked away from is not one to keep asking.
+    async fn wait_for_dispatch(&mut self, id: NodeId, question: &str) -> Option<String> {
+        if self.queue.ask_dispatch(id, question).is_err() {
+            return None;
+        }
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if let Some(reply) = self.queue.take_dispatch_reply(id) {
+                return Some(reply);
+            }
+            if self.halted(id) {
+                self.queue.decline_dispatch(id);
+                return None;
             }
         }
     }

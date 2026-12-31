@@ -1038,34 +1038,47 @@ async fn given_a_human_at_the_surface_when_a_row_names_two_submodules_then_nothi
     let queue = Queue::new();
     let mut runner = runner_at_surface(&queue, sup.root.path(), Scripted::text());
     let (id, _) = queue.append("sync tokenizer with parser");
-    // The human is sitting at the surface, so the story drives the loop the
-    // way the surface does: take a step, answer any question the row is
-    // waiting on, and step again until the row settles.
-    let mut asked = String::new();
-    for _ in 0..20 {
-        if queue.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
-            asked = queue
-                .get(id)
-                .and_then(|n| n.question.clone())
-                .unwrap_or_default();
-            assert!(
-                asked.contains("line:tokenizer") && asked.contains("line:parser"),
-                "the question did not name the lines it would dispatch to: {asked:?}"
-            );
-            assert!(
-                queue
-                    .view()
-                    .into_iter()
-                    .all(|node| node.split_from.is_none()),
-                "a child row was placed before the human answered"
-            );
-            queue.answer(id, "y").unwrap();
+    // The human is sitting at the surface, and the runner holds the row for as
+    // long as the question stands -- exactly as it does while the row waits on
+    // the `ask` tool. So the story answers from beside the loop, the way a
+    // person at the keyboard does.
+    let watching = queue.clone();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let said = std::sync::Arc::clone(&asked);
+    let answerer = tokio::spawn(async move {
+        for _ in 0..400 {
+            if watching.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
+                let question = watching
+                    .get(id)
+                    .and_then(|n| n.question.clone())
+                    .unwrap_or_default();
+                assert!(
+                    question.contains("line:tokenizer") && question.contains("line:parser"),
+                    "the question did not name the lines it would dispatch to: {question:?}"
+                );
+                assert!(
+                    watching
+                        .view()
+                        .into_iter()
+                        .all(|node| node.split_from.is_none()),
+                    "a child row was placed before the human answered"
+                );
+                *said.lock().unwrap() = question;
+                watching.answer(id, "y").unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        panic!("the runner never asked about the dispatch");
+    });
+    for _ in 0..20 {
         if queue.get(id).map(|n| n.state) == Some(NodeState::Done) {
             break;
         }
         runner.step().await.unwrap();
     }
+    answerer.await.unwrap();
+    let asked = asked.lock().unwrap().clone();
     assert!(
         asked.contains("dispatch this row to 2 lines"),
         "the question did not say the row would be split: {asked:?}"
@@ -1100,10 +1113,18 @@ async fn given_a_fanned_out_child_when_its_model_is_asked_then_it_is_told_which_
     let recorded = Recording::new();
     let mut runner = runner_at_surface(&queue, sup.root.path(), recorded.handle());
     let (id, _) = queue.append("sync tokenizer with parser");
-    for _ in 0..40 {
-        if queue.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
-            queue.answer(id, "y").unwrap();
+    let watching = queue.clone();
+    let answerer = tokio::spawn(async move {
+        for _ in 0..400 {
+            if watching.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
+                watching.answer(id, "y").unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        panic!("the runner never asked about the dispatch");
+    });
+    for _ in 0..40 {
         if queue.get(id).map(|n| n.state) == Some(NodeState::Done) {
             let settled = queue
                 .view()
@@ -1116,6 +1137,7 @@ async fn given_a_fanned_out_child_when_its_model_is_asked_then_it_is_told_which_
         }
         runner.step().await.unwrap();
     }
+    answerer.await.unwrap();
     let said = recorded.said();
     let at_note = said
         .iter()
@@ -1151,18 +1173,31 @@ async fn given_a_human_at_the_surface_when_they_refuse_a_dispatch_then_the_row_r
     let queue = Queue::new();
     let mut runner = runner_at_surface(&queue, sup.root.path(), Scripted::text());
     let (id, _) = queue.append("sync tokenizer with parser");
-    let mut asked = false;
-    for _ in 0..20 {
-        if queue.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
-            asked = true;
-            queue.answer(id, "n").unwrap();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watching = queue.clone();
+    let seen = std::sync::Arc::clone(&asked);
+    let answerer = tokio::spawn(async move {
+        for _ in 0..400 {
+            if watching.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
+                seen.store(true, Ordering::Relaxed);
+                watching.answer(id, "n").unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        panic!("the runner never asked about the dispatch");
+    });
+    for _ in 0..20 {
         if queue.get(id).map(|n| n.state) == Some(NodeState::Done) {
             break;
         }
         runner.step().await.unwrap();
     }
-    assert!(asked, "the runner never asked about the dispatch");
+    answerer.await.unwrap();
+    assert!(
+        asked.load(Ordering::Relaxed),
+        "the runner never asked about the dispatch"
+    );
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, NodeState::Done);
     assert_eq!(
@@ -1185,6 +1220,100 @@ async fn given_a_human_at_the_surface_when_they_refuse_a_dispatch_then_the_row_r
             .any(|notice| notice.contains("kept this row on its line")),
         "the row did not say the human refused the dispatch: {:?}",
         row.notices
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_human_at_the_surface_when_a_row_stops_on_a_dispatch_question_then_the_rows_behind_it_wait()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner_at_surface(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("sync tokenizer with parser");
+    // A second row on the same line, queued behind the one that asks. The
+    // question has to hold that line: a row that ran on past an unanswered
+    // question would be working on the line the answer is about to move work
+    // off, and the human would read "settled" over a question still standing.
+    let (behind, _) = queue.append("read the notes on this line");
+    let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watching = queue.clone();
+    let seen = std::sync::Arc::clone(&ran);
+    let answerer = tokio::spawn(async move {
+        for _ in 0..500 {
+            if watching
+                .get(behind)
+                .is_some_and(|n| matches!(n.state, NodeState::Running | NodeState::Done))
+            {
+                seen.store(true, Ordering::Relaxed);
+            }
+            if watching
+                .get(id)
+                .is_some_and(|n| n.state == NodeState::AwaitingInput)
+            {
+                // Give the line's next row every chance to start while the
+                // question stands, then answer.
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                if watching
+                    .get(behind)
+                    .is_some_and(|n| matches!(n.state, NodeState::Running | NodeState::Done))
+                {
+                    seen.store(true, Ordering::Relaxed);
+                }
+                watching.answer(id, "n").unwrap();
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("the runner never asked about the dispatch");
+    });
+    for _ in 0..20 {
+        if queue.get(behind).map(|n| n.state) == Some(NodeState::Done) {
+            break;
+        }
+        runner.step().await.unwrap();
+    }
+    answerer.await.unwrap();
+    assert!(
+        !ran.load(Ordering::Relaxed),
+        "a row behind the question ran while the question stood"
+    );
+    assert_eq!(queue.get(behind).map(|n| n.state), Some(NodeState::Done));
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_row_pearl_opened_to_commit_a_submodule_path_when_it_runs_then_it_never_asks_to_be_dispatched()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    // The row PEARL opens after another row leaves a submodule path behind
+    // carries that path in its title -- exactly the text a dispatch reads.
+    let (origin, _) = queue.append("commit nothing here");
+    let (commit, _) = queue.append("Commit the 1 path(s) row #1 left uncommitted: vendored/tks; use the commit tool so the next row on this line can run");
+    queue.commit_of_to(commit, origin).unwrap();
+    let mut runner = runner_at_surface(&queue, sup.root.path(), Scripted::text());
+    for _ in 0..10 {
+        if queue.get(commit).map(|n| n.state) == Some(NodeState::Done) {
+            break;
+        }
+        runner.step().await.unwrap();
+    }
+    let row = queue.get(commit).unwrap();
+    assert_eq!(
+        row.state,
+        NodeState::Done,
+        "a commit row stopped instead of running: {row:?}"
+    );
+    assert!(
+        row.question.is_none(),
+        "a commit row asked to be dispatched: {:?}",
+        row.question
+    );
+    assert_eq!(
+        queue.line_of(commit),
+        Some(queue.default_line()),
+        "a commit row was moved off its line by its own title"
     );
 }
 

@@ -16,6 +16,10 @@ Amended by
 [241](0241-read-a-draft-s-split-before-it-is-committed-and-cut-joins-whole.md):
 the splitter no longer cuts a join at its bare punctuation, and the surface says
 what a draft would split into before Enter, not only after it.
+Amended by
+[244](0244-hold-the-row-on-a-dispatch-question-and-never-route-a-row-pearl-wrote.md):
+the dispatch question now blocks the row it was asked on, and a question never
+outlives the row that carried it.
 
 ## Context
 

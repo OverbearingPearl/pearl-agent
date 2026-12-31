@@ -3777,7 +3777,12 @@ impl Tree {
 
     fn ask(&mut self, id: NodeId, question: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
-        self.node_mut(id)?.question = Some(question.into());
+        let node = self.node_mut(id)?;
+        node.question = Some(question.into());
+        // The model's question is a conversation, never a dispatch question:
+        // the flag left over from a question that was refused must not turn
+        // this answer into a routing decision read off the row's next turn.
+        node.dispatch_asked = false;
         Ok(vec![self.set_state(id, NodeState::AwaitingInput)?])
     }
 
@@ -3861,7 +3866,13 @@ impl Tree {
 
     fn complete(&mut self, id: NodeId, result: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
-        self.node_mut(id)?.result = Some(result.into());
+        let node = self.node_mut(id)?;
+        node.result = Some(result.into());
+        // A settled row asks nothing: a question that outlived the row that
+        // carried it would sit on the surface for good, because no answer can
+        // ever reach a row that is over.
+        node.question = None;
+        node.dispatch_asked = false;
         Ok(vec![self.set_state(id, NodeState::Done)?])
     }
 
@@ -3870,6 +3881,9 @@ impl Tree {
         let node = self.node_mut(id)?;
         node.error = Some(error.into());
         node.fail_kind = Some(kind);
+        // As with a finished row: whatever it asked, the row is over.
+        node.question = None;
+        node.dispatch_asked = false;
         Ok(vec![self.set_state(id, NodeState::Failed)?])
     }
 
@@ -3895,7 +3909,10 @@ impl Tree {
                 node.held = false;
                 node.restored_held = false;
             }
-            let _ = self.node_mut(row).map(|n| n.question = None);
+            let _ = self.node_mut(row).map(|n| {
+                n.question = None;
+                n.dispatch_asked = false;
+            });
             if let Ok(events) = self.set_state(row, NodeState::Queued) {
                 resumed.events.push(events);
                 resumed.events.push(Event::Resumed { id: row });
@@ -3955,6 +3972,11 @@ impl Tree {
         n.restored_held = false;
         n.frame = None;
         n.question = None;
+        // A retried row is asked afresh: neither an unanswered question nor a
+        // refusal remembered from the attempt that just ended carries over.
+        n.dispatch_asked = false;
+        n.dispatch_reply = None;
+        n.dispatch_declined = false;
         n.activity = None;
         n.handover = None;
         n.commits = None;
@@ -4023,6 +4045,13 @@ impl Tree {
         let n = self.node(id)?;
         if n.is_settled() {
             return Err(QueueError::Terminal(id));
+        }
+        // A cancelled row is over, so the question it was waiting on goes with
+        // it: nothing can answer a row nobody is standing on any more.
+        {
+            let node = self.node_mut(id)?;
+            node.question = None;
+            node.dispatch_asked = false;
         }
         Ok(vec![self.set_state(id, NodeState::Cancelled)?])
     }

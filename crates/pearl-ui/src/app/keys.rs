@@ -569,6 +569,11 @@ impl App {
                     self.completion = None;
                     self.picture_picker = false;
                     self.notice = Some(String::from("the draft was dropped"));
+                } else if self.asked_on_line.is_some() {
+                    // `Esc` on a question the surface put on the line puts it
+                    // down for good: the row keeps its question, and the line
+                    // stops being taken back by a question the human read.
+                    self.put_question_down();
                 } else {
                     self.notice = None;
                 }
@@ -941,6 +946,20 @@ impl App {
         if !matches!(self.mode, Mode::Normal) {
             return;
         }
+        // A row that is over asks nothing, so its question comes off the line
+        // with it: a notice about a settled row would stand on the screen with
+        // no answer that could ever clear it.
+        if let Some(id) = self.asked_on_line
+            && !self.queue.with_task(id, |node| {
+                node.is_some_and(|node| node.state == NodeState::AwaitingInput)
+            })
+        {
+            self.asked_on_line = None;
+            self.notice = None;
+        }
+        // A question the human put down with `Esc` stays down for as long as
+        // the row keeps asking it: the line is not a place the same question
+        // can take back on every frame.
         if !self.declined.is_empty() {
             let queue = &self.queue;
             self.declined.retain(|id| {
@@ -949,10 +968,21 @@ impl App {
                 })
             });
         }
-        let waiting = self.queue.awaiting_question(&self.declined);
-        let Some((id, question)) = waiting else {
+        let Some((id, question)) = self.queue.awaiting_question(&self.declined) else {
             return;
         };
+        // The line already carries this question, so it is not written twice.
+        // Anything that took the line down -- another notice, a key that
+        // cleared it -- lets the question come back on the next frame: only
+        // answering the row or putting the question down with `Esc` ends it.
+        if self.asked_on_line == Some(id)
+            && self
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains(question.trim()))
+        {
+            return;
+        }
         if self.notice.is_none() {
             let asked = question.trim();
             let hint = if self.focused() == Some(id) {
@@ -961,7 +991,19 @@ impl App {
                 "(s on its row answers)"
             };
             self.notice = Some(format!("{} asks: {asked} {hint}", self.title_of(id)));
+            self.asked_on_line = Some(id);
         }
+    }
+
+    /// `Esc` on a question notice: the question stays on its row and on the
+    /// report, and the line goes quiet until that row asks something new.
+    fn put_question_down(&mut self) {
+        if let Some(id) = self.asked_on_line.take() {
+            if !self.declined.contains(&id) {
+                self.declined.push(id);
+            }
+        }
+        self.notice = None;
     }
 
     /// Leaves the caret where it is and lets the work have the keys. The draft

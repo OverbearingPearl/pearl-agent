@@ -240,4 +240,5 @@
 | 0241 | [Read a draft's split before it is committed and cut joins whole](0241-read-a-draft-s-split-before-it-is-committed-and-cut-joins-whole.md) | Accepted. Amends |
 | 0242 | [Quote the person's own words so a row answers in their language](0242-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md) | Accepted. Amends |
 | 0243 | [Why a confined Windows row reads its toolchain and not its drive](0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md) | Accepted. Amends |
+| 0244 | [Hold the row on a dispatch question and never route a row PEARL wrote](0244-hold-the-row-on-a-dispatch-question-and-never-route-a-row-pearl-wrote.md) | Accepted. Amends |
 
