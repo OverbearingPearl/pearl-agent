@@ -185,6 +185,98 @@ fn resolve(program: &str) -> String {
     program.to_string()
 }
 
+/// The command that starts the editor on the draft.
+///
+/// Off Windows the resolved name is the whole answer. Windows needs one more
+/// step for the shims a PATH actually holds: `CreateProcessW` appends only
+/// `.exe`, so a `code.cmd` handed to `Command::new` fails with "not a valid
+/// Win32 application" -- the shim has to be run by the shell that reads batch
+/// files. The whole line goes in one raw argument wrapped in quotes, because
+/// `cmd /C` strips the outer pair only when the word after it is quoted and
+/// has no special characters of its own.
+#[cfg(not(windows))]
+fn launch(program: &str, args: &[String], draft: &std::path::Path) -> Command {
+    let mut command = Command::new(resolve(program));
+    command.args(args).arg(draft);
+    command
+}
+
+#[cfg(windows)]
+fn launch(program: &str, args: &[String], draft: &std::path::Path) -> Command {
+    use std::os::windows::process::CommandExt;
+    let resolved = resolve(program);
+    let Some(line) = batch_command_line(&resolved, args, draft) else {
+        let mut command = Command::new(&resolved);
+        command.args(args).arg(draft);
+        return command;
+    };
+    let mut command = Command::new("cmd");
+    command.arg("/C").raw_arg(line);
+    command
+}
+
+/// The command line to hand `cmd /C` when the editor is a batch shim, or
+/// `None` for a program `CreateProcessW` can start itself.
+#[cfg(any(windows, test))]
+fn batch_command_line(program: &str, args: &[String], draft: &std::path::Path) -> Option<String> {
+    let name = program.to_lowercase();
+    if !(name.ends_with(".cmd") || name.ends_with(".bat")) {
+        return None;
+    }
+    let mut words: Vec<String> = vec![program.to_string()];
+    words.extend(args.iter().cloned());
+    words.push(draft.to_string_lossy().into_owned());
+    let inner = words
+        .iter()
+        .map(|word| quote_for_cmd(word))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(format!("\"{inner}\""))
+}
+
+/// One word for a `cmd` command line: wrapped in quotes when it is empty or
+/// holds a blank or a character `cmd` would read as syntax.
+#[cfg(any(windows, test))]
+fn quote_for_cmd(word: &str) -> String {
+    let needs = word.is_empty()
+        || word.chars().any(|c| {
+            matches!(
+                c,
+                ' ' | '\t' | '&' | '^' | '|' | '<' | '>' | '(' | ')' | '%' | '"'
+            )
+        });
+    if !needs {
+        return word.to_string();
+    }
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in word.chars() {
+        match c {
+            '\\' => {
+                backslashes += 1;
+                out.push('\\');
+            }
+            '"' => {
+                for _ in 0..=backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push('"');
+            }
+            _ => {
+                backslashes = 0;
+                out.push(c);
+            }
+        }
+    }
+    for _ in 0..backslashes {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
 /// The file the child edits. Named by process and frame so two surfaces in one
 /// session never write the same path, under the temporary directory the
 /// platform gave this process.
@@ -230,10 +322,7 @@ pub fn edit(text: &str, asked: bool) -> Result<String, String> {
         let _ = out.flush();
         let _ = disable_raw_mode();
     }
-    let ran = Command::new(resolve(&program))
-        .args(&args)
-        .arg(&path)
-        .status();
+    let ran = launch(&program, &args, &path).status();
     if raw {
         let _ = enable_raw_mode();
         let mut out = std::io::stdout();
@@ -290,6 +379,29 @@ mod tests {
         );
         let words = split_windows_command_line(r#"code --wait"#);
         assert_eq!(words, vec!["code".to_string(), "--wait".to_string()]);
+    }
+
+    #[test]
+    fn given_a_batch_shim_when_launched_then_it_goes_through_cmd() {
+        let draft = std::path::Path::new(r"C:\Users\Ada\Temp\pearl-draft\draft.md");
+        let args = vec![String::from("--wait")];
+        let line = super::batch_command_line(
+            r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
+            &args,
+            draft,
+        )
+        .expect("a .cmd shim has to be run by cmd");
+        // The outer pair is `cmd /C`'s own and the inner quotes keep the
+        // programme path whole; the draft has no blank, so it goes bare.
+        assert_eq!(
+            line,
+            r#"""C:\Program Files\Microsoft VS Code\bin\code.cmd" --wait C:\Users\Ada\Temp\pearl-draft\draft.md""#
+        );
+        // An .exe is left to CreateProcessW: no shell, no quoting question.
+        assert_eq!(
+            super::batch_command_line(r"C:\Tools\code.exe", &args, draft),
+            None
+        );
     }
 
     #[cfg(windows)]
