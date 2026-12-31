@@ -754,6 +754,14 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        // Windows spells AltGr as CONTROL|ALT, so the character such a chord
+        // produces (`@` on a German layout, `~` on a French one) arrives as
+        // `Ctrl+Alt+@`. Every editor style refuses a Modified character in its
+        // printable fallback, so without this reading it would never be typed.
+        // Remembered before the key is folded into the editors' own type, which
+        // keeps no modifier bits of its own.
+        #[cfg(windows)]
+        let altgr = ctrl && alt && matches!(key.code, KeyCode::Char(_));
         let key = as_key(key, ctrl, alt);
         let vim_jump = self.settings.keys() == Keys::Vim
             && matches!(
@@ -794,6 +802,26 @@ impl App {
             Keys::Emacs => self.emacs.handle(key, &mut input.draft, &map),
             Keys::Vim => self.vim.handle(key, &mut input.draft, &map),
         };
+        // Windows reports AltGr as CONTROL|ALT rather than as its own key, so
+        // the character an AltGr combination produces -- `@` on a German
+        // keyboard, `~` on a French one -- arrives as `Ctrl+Alt+@`. No editor
+        // style binds that chord, and every one's printable-character
+        // fallback refuses it for holding a modifier, so the character would
+        // never be typed at all. Only after the table has had its say: an
+        // editor that does bind `C-M-@` (Emacs does) keeps its binding, and
+        // an unbound character carrying both modifiers is the layout's own
+        // and goes into the draft as itself. Unix never reports AltGr this
+        // way, so its paths are untouched.
+        #[cfg(windows)]
+        if altgr
+            && matches!(outcome, Outcome::Ignored)
+            && let Code::Char(c) = key.code
+        {
+            if let Mode::Input(input) = &mut self.mode {
+                input.draft.insert(&c.to_string());
+            }
+            return;
+        }
         match outcome {
             Outcome::Host(Command::Recenter) => {
                 self.recenter = Some(match recenter {

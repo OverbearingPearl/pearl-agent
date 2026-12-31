@@ -626,6 +626,26 @@ fn ctrl_alt(letter: char) -> KeyEvent {
     )
 }
 
+/// Windows reports AltGr as CONTROL|ALT, so the `@` of a German keyboard
+/// arrives as `Ctrl+Alt+@`. No editor binds that chord and every printable
+/// fallback refuses a modified character, so without a host-side reading the
+/// character would never be typed at all. Only Windows reports the pair this
+/// way and only Windows runs this story.
+#[cfg(windows)]
+#[rstest]
+fn given_an_altgr_character_on_windows_when_it_is_typed_then_it_reaches_the_draft() {
+    let (mut app, ids) = two_row_app(Some(Keys::Plain), 0);
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "mail"));
+
+    app.handle_key(ctrl_alt('@'));
+
+    assert_eq!(
+        draft(&app).draft.text(),
+        "mail@",
+        "an AltGr character was dropped instead of typed"
+    );
+}
+
 fn vision_card() -> pearl_price::Card {
     pearl_price::Card {
         house: String::from("deepseek"),

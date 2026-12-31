@@ -41,6 +41,11 @@ takes `index.lock`, the commit fails, and a lock file another process still
 holds open cannot be removed -- so the repository keeps a stale lock. Unix pays
 none of this and keeps the call it had.
 
+Windows spells AltGr as `CONTROL|ALT`. The character such a chord produces --
+`@` on a German layout, `~` on a French one -- therefore arrives as
+`Ctrl+Alt+@`, and every editor style's printable-character fallback refuses a
+character that carries a modifier: the character was simply never typed.
+
 `strip_root` matched the root against a path by folded prefix alone. `C:\work\repo`
 is a string prefix of `C:\work\repo2`, so an absolute path in a sibling
 directory was answered as `2\file`: a relative name for a file the root does
@@ -74,6 +79,10 @@ not hold.
 - `strip_root` requires the matched root prefix to end at a separator (a drive
   root already does), and answers `None` for a sibling whose name merely
   begins with the root's.
+- A character that arrives on Windows with both CONTROL and ALT and that the
+  editor's own table did not bind is inserted into the draft as itself, so an
+  AltGr layout types. The keymap is asked first, so an editor that binds
+  `C-M-@` (Emacs does) keeps its binding.
 
 ## Consequences
 
@@ -82,6 +91,8 @@ a descriptor and an ACL per directory, `$EDITOR=code --wait` starts on Windows,
 and the status poll cannot fail a row's commit by holding the index lock.
 `strip_root` no longer mistakes a sibling directory for a child of the root.
 
-Cost: one more `grant_path` call per confined spawn on Windows, and one more
+Cost: a Windows `Ctrl+Alt+<char>` that no editor style binds now types the
+character instead of being ignored -- which is what an AltGr layout needs and
+what no chord table loses. One more `grant_path` call per confined spawn on Windows, and one more
 `cmd` process per external-editor launch when the editor is a shim. Both are
 paid on Windows only; the Unix branches are byte for byte what they were.

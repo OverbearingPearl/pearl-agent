@@ -197,14 +197,20 @@ before it is treated as a measurement.
     matched root to end at a separator, so `C:\work\repo2` is no longer
     answered as a child of `C:\work\repo` (`crates/pearl-tools/src/paths.rs`).
     See ADR 245.
-24. **Windows has no `Event::Paste`.** crossterm reads keys through
+24. **Fixed: AltGr characters reach the draft.** Windows reports AltGr as
+    `CONTROL|ALT`, so `@` on a German layout arrives as `Ctrl+Alt+@`, and every
+    editor style's printable fallback refuses a character carrying a modifier.
+    The host now reads an unbound character with both modifiers as the
+    layout's own and inserts it, after the keymap has had its say so an Emacs
+    `C-M-@` binding still wins (`crates/pearl-ui/src/app/keys.rs`). See ADR 245.
+25. **Windows has no `Event::Paste`.** crossterm reads keys through
     `ReadConsoleInputW` and never synthesises a bracketed paste, so pasting
     several lines into a focused draft arrives as a run of `Char` keys and
     `Enter` keys, and an `Enter` bound to `Submit` submits the draft in the
     middle of it. The fix belongs in `pearl-terminal` (a paste window keyed on
     the console's `ENABLE_WRAP_AT_EOL`-style burst detection or a bracketed
     paste sentinel), not in this workspace.
-25. **Nothing above has been run on a real Windows machine by this line.** The
+26. **Nothing above has been run on a real Windows machine by this line.** The
     Windows branches compile for `x86_64-pc-windows-msvc`
     (`pearl-tools`, `pearl-sandbox`, `pearl-git`, `pearl-clipboard`), but the
     AppContainer acceptance of a batch file, the Job Object kill of a `cmd`
