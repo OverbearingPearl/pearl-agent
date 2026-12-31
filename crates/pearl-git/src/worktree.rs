@@ -580,7 +580,28 @@ pub(crate) fn dirty_count(dir: &Path) -> Option<usize> {
 }
 
 /// The changed paths, or `None` when git could not be asked or refused.
+///
+/// The caller is the surface's status poll, which runs beside a row that may
+/// be committing in the same worktree. `--no-optional-locks` keeps git from
+/// refreshing the index on disk, so a poll cannot take `index.lock` out from
+/// under a commit in flight -- on Windows the loser of that race is the row's
+/// own `git commit`, whose failure reads as a broken repository and, since the
+/// lock file cannot be removed while another process holds it open, can leave
+/// a stale lock behind. Unix keeps the plain `status` it always ran.
 fn changed_paths(dir: &Path) -> Option<Vec<String>> {
+    #[cfg(windows)]
+    let out = git(
+        dir,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+        ],
+    )
+    .ok()?;
+    #[cfg(not(windows))]
     let out = git(
         dir,
         &["status", "--porcelain", "-z", "--untracked-files=all"],

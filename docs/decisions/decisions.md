@@ -242,4 +242,5 @@
 | 0243 | [Why a confined Windows row reads its toolchain and not its drive](0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md) | Accepted. Amends |
 | 0244 | [Hold the row on a dispatch question and never route a row PEARL wrote](0244-hold-the-row-on-a-dispatch-question-and-never-route-a-row-pearl-wrote.md) | Accepted. Amends |
 | 0245 | [Keep the line of a row waiting on an answer in the running view](0245-keep-the-line-of-a-row-waiting-on-an-answer-in-the-running-view.md) | Accepted. Amends |
+| 0246 | [Give a Windows row its own read grant, a cmd shim editor and a lockless status poll](0246-give-a-windows-row-its-own-read-grant-a-cmd-shim-editor-and-a-lockless-status-poll.md) | Accepted. Amends |
 

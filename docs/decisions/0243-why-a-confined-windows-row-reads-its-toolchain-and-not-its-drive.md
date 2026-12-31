@@ -8,6 +8,9 @@ Accepted. Amends
 [18](0018-why-the-sandbox-bounds-writes-and-not-reads.md) on the Windows read
 side, and completes
 [47](0047-why-a-windows-grant-names-a-program-and-not-a-tree.md).
+Amended by
+[246](0246-give-a-windows-row-its-own-read-grant-a-cmd-shim-editor-and-a-lockless-status-poll.md)
+on what a policy that grants no write still reads.
 
 ## Context
 

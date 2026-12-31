@@ -392,6 +392,14 @@ pub fn spawn_confined(
                     let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
                 }
             }
+            // A policy that grants no write in the tree still reads it: the
+            // policy says where a command may write, never where it may read.
+            // An AppContainer reaches nothing it was not granted, so without
+            // this an ordinary read-only row cannot open its own workspace --
+            // the read parity ADR 18 promises for the other two platforms.
+            if policy != Policy::WorkspaceWrite {
+                let _ = granted_path(sid, root, false, true);
+            }
             if policy == Policy::WorkspaceWrite {
                 let _ = granted_path(sid, root, true, true);
                 for dir in crate::repository_dirs(std::path::Path::new(root)) {
@@ -745,6 +753,11 @@ fn grant_path(
         trustee.TrusteeForm = TRUSTEE_IS_SID;
         trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
         trustee.ptstrName = sid as *mut u16;
+        // Both calls below allocate with the process heap and hand the caller
+        // the only pointer to the block: `GetNamedSecurityInfoW` owns `sd` and
+        // `SetEntriesInAclW` owns `new_dacl`. A grant runs once per path per
+        // session, but a long-lived window that walks a PATH of dozens of
+        // directories would still leak one block per directory.
         let mut access: EXPLICIT_ACCESS_W = std::mem::zeroed();
         access.grfAccessPermissions = if write { 0x001F_01FF } else { 0x0012_0089 };
         access.grfAccessMode = GRANT_ACCESS;
@@ -763,6 +776,7 @@ fn grant_path(
         let mut new_dacl = std::ptr::null_mut();
         let rc = SetEntriesInAclW(1, &access, dacl, &mut new_dacl);
         if rc != 0 {
+            LocalFree(sd);
             return Err(io::Error::other(format!("SetEntriesInAcl: {rc}")));
         }
         let rc = SetNamedSecurityInfoW(
@@ -774,6 +788,9 @@ fn grant_path(
             new_dacl,
             std::ptr::null_mut(),
         );
+        // The write is done with both blocks: give them back on every path.
+        LocalFree(new_dacl as HLOCAL);
+        LocalFree(sd);
         if rc != 0 {
             return Err(io::Error::other(format!("SetNamedSecurityInfo: {rc}")));
         }

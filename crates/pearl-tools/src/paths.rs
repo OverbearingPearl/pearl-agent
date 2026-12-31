@@ -70,7 +70,16 @@ pub(crate) fn strip_root(
         } else {
             String::from_iter(folded.iter().skip(root_key.len()).copied())
         };
-        let rest = rest.strip_prefix('\\').unwrap_or(&rest);
+        // The prefix has to end at a separator. `C:\work\repo` is a string
+        // prefix of `C:\work\repo2`, and cutting there would hand the model a
+        // relative name (`2\file`) for a file that is not in the root at all.
+        // A drive root (`C:\`) already ends at one and owes no separator of
+        // its own.
+        let rest = if root_seen.ends_with('\\') {
+            rest.strip_prefix('\\').unwrap_or(&rest)
+        } else {
+            rest.strip_prefix('\\')?
+        };
         return Some(PathBuf::from(rest));
     }
     #[cfg(not(windows))]
@@ -114,6 +123,20 @@ mod tests {
                 Path::new(r"C:\work\repo")
             ),
             Some(Path::new(r"src\main.rs").to_path_buf())
+        );
+        assert_eq!(
+            strip_root(Path::new(r"C:\work\repo\"), Path::new(r"C:\work\repo")),
+            Some(PathBuf::new())
+        );
+        // A sibling whose name merely starts with the root's is outside it:
+        // cutting the prefix at a non-separator is what made `repo2` look
+        // like a directory inside `repo`.
+        assert_eq!(
+            strip_root(
+                Path::new(r"C:\work\repo2\src\main.rs"),
+                Path::new(r"C:\work\repo")
+            ),
+            None
         );
     }
 

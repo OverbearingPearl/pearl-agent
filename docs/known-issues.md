@@ -141,7 +141,13 @@ before it is treated as a measurement.
     Windows and treats a console without `WT_SESSION` as OSC 52 blind, so a
     copy lands in the clipboard instead of being swallowed. A picture paste
     still starts `powershell` once.
-17. **Per-worktree AppContainer profiles and ACEs still accumulate.** A profile
+17. **Fixed: a policy that grants no write still reads its workspace.**
+    `windows.rs` granted the root only under `WorkspaceWrite`, so a `ReadOnly`
+    or `ScratchOnly` row could not open the tree it was launched to read; the
+    root is now granted read (not write) under the other policies too.
+    `grant_path` also frees the security descriptor and the new ACL it
+    allocates on every path out. See ADR 246.
+18. **Per-worktree AppContainer profiles and ACEs still accumulate.** A profile
     SID is derived from the workspace path (`crates/pearl-sandbox/src/windows.rs:544`),
     so every workline pays the grant walk again; nothing calls
     `DeleteAppContainerProfile` or removes the ACEs written to `%TEMP%`, Cargo
@@ -149,7 +155,7 @@ before it is treated as a measurement.
     writes an inheriting ACE only when asked and never marks the DACL
     protected, so a grant can add access and not take it away, and
     `already_granted` compares the inheritance flag. See ADR 47 and ADR 243.
-18. **Fixed: Windows file replacement.** `pearl_log::store::replace_path` uses
+19. **Fixed: Windows file replacement.** `pearl_log::store::replace_path` uses
     `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on
     Windows, so a reader sees the old file or the new one and never a gap;
     `index.rs` and `state.rs` go through it. `file_identity` reads the volume
@@ -157,7 +163,7 @@ before it is treated as a measurement.
     keeps `(0, 0)` for "unknown", so the index cache no longer rebuilds on
     every read. The lease check uses PID
     probing on Windows (`crates/pearl-log/src/lease.rs:77`).
-19. **Performance has no Windows gate.** CI's perf job runs on
+20. **Performance has no Windows gate.** CI's perf job runs on
     Ubuntu only (`.github/workflows/ci.yml:145-146`); the lane benchmark reports
     no thread count on Windows (`crates/pearl/benches/lane-ladder.rs:599-602`);
     the UI already polls git at 15 ticks on Windows against 5 elsewhere
@@ -166,7 +172,7 @@ before it is treated as a measurement.
 
 ### Tests and documentation — P2
 
-20. **Core stories are partly gated off Windows.** `ignore-tests` and
+21. **Core stories are partly gated off Windows.** `ignore-tests` and
     `worktree-tests` in `pearl-git` now run on Windows, with the three stories
     that need a POSIX hook script carrying `#[cfg(unix)]`; still switched off
     whole are `crates/pearl-git/tests/{ignore-fast-path,launcher-env}-tests.rs`,
@@ -175,14 +181,36 @@ before it is treated as a measurement.
     Unix-only cases in `crates/pearl-runner/tests/tools-tests.rs:111-155` and
     `crates/pearl/tests/default-model-tests.rs:113`. Sandbox stories on Windows
     drive `cmd /C` (`crates/pearl-sandbox/tests/sandbox-tests.rs:37-57`).
-21. **Documentation drift.** `docs/safety.md:7-8` still promises "nothing for you
+22. **Documentation drift.** `docs/safety.md:7-8` still promises "nothing for you
     to install", but a row's shell on Windows is `cmd` and the picture clipboard
     still starts PowerShell. The two ADR conflicts are closed: ADR 18 is amended
     on the Windows read side and ADR 47 is completed, both by
     [ADR 243](decisions/0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md),
     and the stale comment about PATH, Node and the Rust toolchain is gone with
     `read_roots`.
-22. **Nothing above has been run on a real Windows machine by this line.** The
+23. **Fixed: the external editor, the status poll and a sibling path.** A
+    `.cmd` or `.bat` shim the `PATH` resolves is started through `cmd /C`
+    (`crates/pearl-ui/src/external.rs`), because `CreateProcessW` appends only
+    `.exe`; the status poll passes `--no-optional-locks` on Windows alone, so a
+    poll cannot take `index.lock` away from a row's own commit
+    (`crates/pearl-git/src/worktree.rs`); and `strip_root` now needs the
+    matched root to end at a separator, so `C:\work\repo2` is no longer
+    answered as a child of `C:\work\repo` (`crates/pearl-tools/src/paths.rs`).
+    See ADR 246.
+24. **Fixed: AltGr characters reach the draft.** Windows reports AltGr as
+    `CONTROL|ALT`, so `@` on a German layout arrives as `Ctrl+Alt+@`, and every
+    editor style's printable fallback refuses a character carrying a modifier.
+    The host now reads an unbound character with both modifiers as the
+    layout's own and inserts it, after the keymap has had its say so an Emacs
+    `C-M-@` binding still wins (`crates/pearl-ui/src/app/keys.rs`). See ADR 246.
+25. **Windows has no `Event::Paste`.** crossterm reads keys through
+    `ReadConsoleInputW` and never synthesises a bracketed paste, so pasting
+    several lines into a focused draft arrives as a run of `Char` keys and
+    `Enter` keys, and an `Enter` bound to `Submit` submits the draft in the
+    middle of it. The fix belongs in `pearl-terminal` (a paste window keyed on
+    the console's `ENABLE_WRAP_AT_EOL`-style burst detection or a bracketed
+    paste sentinel), not in this workspace.
+26. **Nothing above has been run on a real Windows machine by this line.** The
     Windows branches compile for `x86_64-pc-windows-msvc`
     (`pearl-tools`, `pearl-sandbox`, `pearl-git`, `pearl-clipboard`), but the
     AppContainer acceptance of a batch file, the Job Object kill of a `cmd`

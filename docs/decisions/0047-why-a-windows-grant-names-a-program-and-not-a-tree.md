@@ -7,6 +7,9 @@ Date: 2026-11-29
 Accepted, completed by
 [243](0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md)
 on what the grant's two flags mean and on dropping the unused drive-root loop.
+Amended by
+[246](0246-give-a-windows-row-its-own-read-grant-a-cmd-shim-editor-and-a-lockless-status-poll.md)
+on what a grant allocates.
 
 ## Context
 
