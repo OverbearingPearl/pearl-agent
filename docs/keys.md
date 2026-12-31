@@ -93,7 +93,9 @@ explicit message still overrides it. Worktree removal stays conservative.
   objective; `s` steers or answers; `o` opens the oneshot picker (model,
   effort, typed round, fresh-token and spend ceilings -- the spend ceiling
   only when a cost unit is known -- all ceilings starting at `∞`; the model
-  carries its candidate's endpoint, ADR 230), then the
+  carries its candidate's endpoint, ADR 230; the effort starts at `auto` and
+  steps the whole ladder that endpoint can say, never the status bar's, ADR
+  249), then the
   task. A oneshot row currently follows mini-swe-agent's loop and settles
   inside itself.
 - `Tab` cycles the queue through `all lines`, `non-empty lines` and `running
@@ -291,7 +293,10 @@ with 5k/5k elision above 10,000 characters, format-error retries that stop
 after three consecutive failures, and the
 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel. It never asks a human,
 dispatches, or opens a row except its merge back to the baseline. The ceilings
-are the ones typed in the picker; they all start at `∞`.
+are the ones typed in the picker; they all start at `∞`. Its effort is the
+row's own (`auto` sends no thinking field at all) and the page steps the whole
+ladder the row's endpoint can say, independently of the status bar's `e`
+(ADR 249).
 
 Both kinds use the same fixed context policy. The window comes from the model
 id (exact table, family fallback, house fallback, then a conservative default;

@@ -218,7 +218,9 @@ and completion on the `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel with a
 zero return code. It never asks a human, dispatches or opens a row except its
 merge back to the baseline; the typed round, fresh-token and spend ceilings
 bound it, all defaulting to `∞`. Its own model carries its candidate's
-endpoint (ADR 230), so a model from another house is asked at that house.
+endpoint (ADR 230), so a model from another house is asked at that house, and
+its effort is its own reading — `auto` sends no thinking field — stepped over
+the ladder that house can say, never the status bar's (ADR 249).
 
 ### Context window and compression
 
@@ -721,7 +723,10 @@ share and the decode rate alert on that same average.
 
 The settings in force: model, thinking effort, lane count, keyboard style,
 dialect, refusal ladder and the oneshot picker defaults (model together with
-its candidate's endpoint, effort, round, fresh-token and spend ceilings). The context window, compression threshold and
+its candidate's endpoint, effort, round, fresh-token and spend ceilings). The
+oneshot readings are kept apart from the bar's: its effort and the ladder the
+page steps belong to the row's own endpoint, so neither moves the other (ADR
+249). The context window, compression threshold and
 history policy are model facts, not settings; there is no window, compression or
 flow knob to set. A handle shared by the surface and the runner, so `:` changes
 the live knobs for the next request rather than the next process.

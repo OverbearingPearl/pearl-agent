@@ -5617,3 +5617,85 @@ fn a_rounds_progress_sentence_is_visible_without_opening_the_round() {
         "the model's progress sentence was hidden until T: {drawn}"
     );
 }
+
+/// Every rung the oneshot page's effort row walks, `auto` included, starting
+/// from the first press. The cursor starts on the model row, so one Down puts
+/// it on effort.
+fn walked_oneshot_efforts(app: &mut App) -> Vec<String> {
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Down));
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..16 {
+        let row = app.picker_rows()[1].clone();
+        let value = row.trim_start_matches("effort").trim().to_string();
+        if seen.contains(&value) {
+            break;
+        }
+        seen.push(value);
+        app.handle_key(key(KeyCode::Right));
+    }
+    seen
+}
+
+#[rstest]
+fn the_oneshot_effort_ladder_starts_at_auto_and_walks_every_rung_the_endpoint_says() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('o')));
+    let seen = walked_oneshot_efforts(&mut app);
+    assert_eq!(
+        seen,
+        vec![
+            "auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"
+        ],
+        "the oneshot effort ladder is not the whole ladder: {seen:?}"
+    );
+}
+
+#[rstest]
+fn a_status_bar_effort_neither_starts_nor_is_written_by_the_oneshot_page() {
+    let mut app = App::new(Queue::new());
+    // The bar at a rung: the oneshot page must still open on `auto` and walk
+    // the whole ladder, and stepping there must leave the bar where it was.
+    app.settings.apply("effort high").unwrap();
+    app.handle_key(key(KeyCode::Char('o')));
+    let seen = walked_oneshot_efforts(&mut app);
+    assert_eq!(
+        seen.first().map(String::as_str),
+        Some("auto"),
+        "the oneshot page started on the status bar's rung: {seen:?}"
+    );
+    assert!(
+        seen.contains(&String::from("low")),
+        "a rung below the bar's was not reachable on the oneshot page: {seen:?}"
+    );
+    assert_eq!(
+        app.settings.effort(),
+        Some(pearl_settings::Effort::High),
+        "stepping the oneshot page moved the status bar's effort"
+    );
+}
+
+#[rstest]
+fn the_oneshot_effort_ladder_follows_the_model_s_own_endpoint() {
+    let mut app = App::new(Queue::new());
+    // `localhost` is nobody's house, so the row speaks the compatibility
+    // dialect, which has no word for `max`.
+    app.settings
+        .apply("add http://localhost:11434 qwen3")
+        .unwrap();
+    app.handle_key(key(KeyCode::Char('o')));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        app.settings.oneshot_endpoint().as_deref(),
+        Some("http://localhost:11434")
+    );
+    let seen = walked_oneshot_efforts(&mut app);
+    assert!(
+        seen.contains(&String::from("low")),
+        "the row's own endpoint lost a rung it can say: {seen:?}"
+    );
+    assert!(
+        !seen.contains(&String::from("max")),
+        "a word-only endpoint was offered a rung it has no word for: {seen:?}"
+    );
+}

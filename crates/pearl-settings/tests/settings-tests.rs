@@ -549,3 +549,93 @@ fn given_the_config_that_mixed_dashscope_model_with_deepseek_chosen_when_loaded_
     assert_eq!(s.oneshot_endpoint().as_deref(), Some(dubai));
     assert_eq!(s.house_for_endpoint(dubai), "dashscope");
 }
+
+#[rstest]
+fn given_a_bar_effort_when_the_oneshot_ladder_is_read_then_it_starts_at_auto_and_ignores_the_bar() {
+    let s = Settings::new("deepseek-flash");
+    s.apply("effort high").unwrap();
+    let ladder: Vec<Option<Effort>> = s.oneshot_effort_ladder();
+    assert_eq!(
+        ladder.first().copied(),
+        Some(None),
+        "the oneshot ladder did not start at auto: {ladder:?}"
+    );
+    assert!(
+        ladder.iter().any(|e| *e == Some(Effort::Low)),
+        "the oneshot ladder lost a rung below the bar's: {ladder:?}"
+    );
+    // Stepping the ladder never writes the bar.
+    s.cycle_oneshot_effort(true);
+    assert_eq!(s.oneshot().effort, Some(Effort::Off));
+    assert_eq!(
+        s.effort(),
+        Some(Effort::High),
+        "cycling the oneshot effort moved the status bar's effort"
+    );
+}
+
+#[rstest]
+fn given_a_oneshot_model_on_another_house_when_the_ladder_is_read_then_that_house_decides_it() {
+    let s = Settings::new("deepseek-flash");
+    let local = "http://localhost:11434";
+    s.apply(&format!("add {local} qwen3")).unwrap();
+    s.apply("oneshot model qwen3").unwrap();
+    assert_eq!(s.oneshot_endpoint().as_deref(), Some(local));
+    let ladder = s.oneshot_effort_ladder();
+    assert!(
+        ladder.contains(&Some(Effort::Low)),
+        "a rung the row's endpoint can say was missing: {ladder:?}"
+    );
+    assert!(
+        !ladder.contains(&Some(Effort::Max)),
+        "a word-only endpoint was offered a rung it has no word for: {ladder:?}"
+    );
+    // The bar's own ladder is unchanged by what the oneshot picked.
+    assert_eq!(s.dialect(), Dialect::DeepSeek);
+}
+
+#[rstest]
+fn given_a_oneshot_effort_when_it_is_typed_then_its_own_house_judges_it() {
+    let s = Settings::new("deepseek-flash");
+    s.apply("add http://localhost:11434 qwen3").unwrap();
+    s.apply("oneshot model qwen3").unwrap();
+    let err = s.apply("oneshot effort max").unwrap_err();
+    assert!(err.contains("nothing to hear"), "{err}");
+    s.apply("oneshot effort low").unwrap();
+    assert_eq!(s.oneshot().effort, Some(Effort::Low));
+    assert_eq!(s.effort(), None, "the oneshot effort wrote the bar");
+}
+
+#[rstest]
+fn given_a_oneshot_effort_auto_when_it_is_described_then_it_does_not_borrow_the_bar() {
+    let s = Settings::new("deepseek-flash");
+    s.apply("effort high").unwrap();
+    assert!(
+        s.describe_oneshot().contains("effort auto"),
+        "{}",
+        s.describe_oneshot()
+    );
+}
+
+#[rstest]
+fn given_a_oneshot_rung_the_next_model_cannot_say_when_the_model_changes_then_it_falls_back_to_auto()
+ {
+    let s = Settings::new("deepseek-flash");
+    s.apply("oneshot effort max").unwrap();
+    assert_eq!(s.oneshot().effort, Some(Effort::Max));
+    s.apply("add http://localhost:11434 qwen3").unwrap();
+    let said = s.apply("oneshot model qwen3").unwrap();
+    assert!(
+        said.contains("effort auto"),
+        "the model change did not say the rung was dropped: {said}"
+    );
+    assert_eq!(
+        s.oneshot().effort,
+        None,
+        "the row kept a rung its new endpoint has no word for"
+    );
+    // A rung the new house can say is kept.
+    s.apply("oneshot effort low").unwrap();
+    s.apply("oneshot model deepseek-flash").unwrap();
+    assert_eq!(s.oneshot().effort, Some(Effort::Low));
+}

@@ -45,7 +45,9 @@ pub struct Oneshot {
     /// model chosen from one candidate is never sent to another candidate's
     /// server.
     pub endpoint: Option<String>,
-    /// A rung; `None` follows the status bar's effort, auto included.
+    /// The row's own rung; `None` is `auto` -- send nothing and let the
+    /// endpoint decide. A oneshot row's effort is its own reading, so a
+    /// status bar rung never rides it and cycling here never moves the bar.
     pub effort: Option<Effort>,
     /// The round ceiling; `None` is `INFINITY`.
     pub rounds: Option<usize>,
@@ -747,8 +749,26 @@ impl Settings {
     /// about the field is a refusal of all five rungs, and remembering only
     /// the one in force would let the human walk into the other four.
     pub fn refuse_the_field(&self) -> String {
-        let rungs: Vec<Effort> = self.dialect().rungs().to_vec();
-        let at = self.address();
+        let k = self.knobs();
+        let dialect = self.dialect_locked(&k);
+        let at = Self::address_locked(&k);
+        drop(k);
+        self.refuse_the_field_at(dialect, at)
+    }
+
+    /// The same refusal, filed against one address instead of the bar's: a
+    /// oneshot row is refused by the server its own model names, and a fact
+    /// about that server must not be written under another one's name.
+    pub fn refuse_the_field_for_oneshot(&self) -> String {
+        let k = self.knobs();
+        let dialect = self.oneshot_dialect_locked(&k);
+        let at = Self::oneshot_address_locked(&k);
+        drop(k);
+        self.refuse_the_field_at(dialect, at)
+    }
+
+    fn refuse_the_field_at(&self, dialect: crate::dialect::Dialect, at: String) -> String {
+        let rungs: Vec<Effort> = dialect.rungs().to_vec();
         let said = format!(
             "{} does not take the thinking field: the whole ladder is off until `refused clear`",
             Self::label_of(&at)
@@ -820,7 +840,21 @@ impl Settings {
     /// Replace the whole set: the form is edited as one reading and applied
     /// once, so a half-filled form never narrows a row already placed.
     pub fn set_oneshot(&self, oneshot: Oneshot) {
-        self.knobs().oneshot = oneshot;
+        let mut k = self.knobs();
+        k.oneshot = oneshot;
+        self.normalize_oneshot_effort(&mut k);
+    }
+
+    /// The model and its ladder travel together: a rung the row's own endpoint
+    /// has no word for is dropped back to `auto` rather than sent to a server
+    /// that would not hear it. Returns the rung that was dropped, when one was.
+    fn normalize_oneshot_effort(&self, k: &mut Knobs) -> Option<Effort> {
+        let rung = k.oneshot.effort?;
+        if self.oneshot_dialect_locked(k).says(rung) {
+            return None;
+        }
+        k.oneshot.effort = None;
+        Some(rung)
     }
 
     /// The oneshot page's model id, when one was named rather than followed.
@@ -859,12 +893,102 @@ impl Settings {
     /// endpoint gets: silence is a fact a refusal taught, not a guess from a
     /// host name.
     pub fn dialect_for_house(&self, house: &str) -> crate::dialect::Dialect {
-        let k = self.knobs();
+        self.dialect_for_house_locked(&self.knobs(), house)
+    }
+
+    fn dialect_for_house_locked(&self, k: &Knobs, house: &str) -> crate::dialect::Dialect {
         k.dialect
             .unwrap_or_else(|| match crate::dialect::Dialect::for_house(house) {
                 crate::dialect::Dialect::Silent => crate::dialect::Dialect::OpenAi,
                 other => other,
             })
+    }
+
+    /// The endpoint a oneshot row names, when it names one of its own. A
+    /// model id that belongs to exactly one candidate carries that
+    /// candidate's endpoint with it; an ambiguous id stays on the bar.
+    fn oneshot_endpoint_locked(k: &Knobs) -> Option<String> {
+        let o = &k.oneshot;
+        if let Some(endpoint) = &o.endpoint {
+            return Some(endpoint.clone());
+        }
+        let model = o.model.as_deref()?;
+        let mut matches = k.candidates.iter().filter(|c| c.model == model);
+        let first = matches.next()?;
+        if matches.next().is_none() {
+            Some(first.endpoint.clone())
+        } else {
+            None
+        }
+    }
+
+    /// The address a oneshot row's refusals are filed under: its own
+    /// endpoint when it names one, else the bar's.
+    fn oneshot_address_locked(k: &Knobs) -> String {
+        match Self::oneshot_endpoint_locked(k) {
+            Some(endpoint) if endpoint.is_empty() => String::from("-"),
+            Some(endpoint) => endpoint,
+            None => Self::address_locked(k),
+        }
+    }
+
+    /// The dialect the oneshot page's readings are judged by: the house of
+    /// the row's own endpoint when it names one, else the bar's. A model
+    /// picked from another candidate is asked at that candidate's house, and
+    /// its ladder has to be that house's ladder.
+    fn oneshot_dialect_locked(&self, k: &Knobs) -> crate::dialect::Dialect {
+        match Self::oneshot_endpoint_locked(k) {
+            Some(endpoint) => {
+                let house = if endpoint.is_empty() {
+                    k.launch_house.clone()
+                } else {
+                    Candidate::new(endpoint, "").provider()
+                };
+                self.dialect_for_house_locked(k, &house)
+            }
+            None => self.dialect_locked(k),
+        }
+    }
+
+    /// The thinking ladder the oneshot page steps through: `auto` first, then
+    /// every rung the row's own endpoint can say, weakest first. A rung this
+    /// endpoint refused is stepped over rather than offered back; `auto` --
+    /// nothing on the wire -- is always there.
+    pub fn oneshot_effort_ladder(&self) -> Vec<Option<Effort>> {
+        let k = self.knobs();
+        let at = Self::oneshot_address_locked(&k);
+        let refused = k.refused.get(&at).cloned().unwrap_or_default();
+        let mut ladder: Vec<Option<Effort>> = vec![None];
+        ladder.extend(
+            self.oneshot_dialect_locked(&k)
+                .rungs()
+                .iter()
+                .copied()
+                .filter(|e| !refused.contains(e))
+                .map(Some),
+        );
+        ladder
+    }
+
+    /// Step the oneshot page's effort to the next rung on its own ladder.
+    /// The ladder is the row's own: a status bar rung neither sets the start
+    /// nor is written by the step.
+    pub fn cycle_oneshot_effort(&self, forward: bool) {
+        let ladder = self.oneshot_effort_ladder();
+        if ladder.len() < 2 {
+            return;
+        }
+        let mut k = self.knobs();
+        let at = ladder
+            .iter()
+            .position(|e| *e == k.oneshot.effort)
+            .unwrap_or(0);
+        let next = if forward {
+            (at + 1) % ladder.len()
+        } else {
+            (at + ladder.len() - 1) % ladder.len()
+        };
+        k.oneshot.effort = ladder[next];
     }
 
     /// The round ceiling in force for a oneshot row, or `None` for `∞`.
@@ -893,7 +1017,7 @@ impl Settings {
         let k = self.knobs();
         let o = &k.oneshot;
         let model = k.oneshot_model_label();
-        let effort = o.effort.or(k.effort).map(Effort::as_str).unwrap_or("auto");
+        let effort = o.effort.map(Effort::as_str).unwrap_or("auto");
         let rounds = o
             .rounds
             .map(|n| n.to_string())
@@ -969,10 +1093,11 @@ impl Settings {
                 } else {
                     let rung = Effort::parse(value)
                         .ok_or("effort is auto, off, minimal, low, medium, high, xhigh or max")?;
-                    if !self.dialect_locked(&k).rungs().contains(&rung) {
+                    let dialect = self.oneshot_dialect_locked(&k);
+                    if !dialect.rungs().contains(&rung) {
                         return Err(format!(
                             "ask this endpoint for {value} and it has nothing to hear: {}",
-                            self.dialect_locked(&k).describe()
+                            dialect.describe()
                         ));
                     }
                     o.effort = Some(rung);
@@ -1034,6 +1159,13 @@ impl Settings {
             }
         };
         k.oneshot = o;
+        // A model picked on another house cannot carry a rung that house has
+        // no word for: the reading goes back to `auto` with the model.
+        let dropped = self.normalize_oneshot_effort(&mut k);
+        let said = match dropped {
+            Some(rung) if field != "effort" => format!("{said}, effort auto ({})", rung.as_str()),
+            _ => said,
+        };
         Ok(Some(said))
     }
 

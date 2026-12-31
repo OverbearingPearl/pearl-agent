@@ -560,14 +560,21 @@ impl<P: Provider + Sync> Runner<P> {
             .unwrap_or_else(|| self.settings.model())
     }
 
-    /// The thinking rung this row sends. A oneshot row's own word, when it
-    /// has one, wins over the status bar; `auto` -- no word on the wire -- is
-    /// spelled as the absence of a rung, so `None` here means auto.
+    /// The thinking rung this row sends. A oneshot row carries its own effort
+    /// and only its own: `None` there is `auto`, no word on the wire, never
+    /// the status bar's rung. A normal row reads the bar, with the lowered
+    /// rung a commit hand-off asks for.
     pub(crate) fn row_effort(&self, commit_row: bool) -> Option<pearl_settings::Effort> {
-        match self.row_oneshot.as_ref().and_then(|o| o.effort.as_deref()) {
-            Some(word) => pearl_settings::Effort::parse(word),
-            None if commit_row => commit_row_effort(self.settings.effort()),
-            None => self.settings.effort(),
+        if let Some(oneshot) = self.row_oneshot.as_ref() {
+            return oneshot
+                .effort
+                .as_deref()
+                .and_then(pearl_settings::Effort::parse);
+        }
+        if commit_row {
+            commit_row_effort(self.settings.effort())
+        } else {
+            self.settings.effort()
         }
     }
 
@@ -576,7 +583,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// for itself alone and leaves the status bar as the human set it.
     pub(crate) fn row_went_auto(&mut self) {
         match self.row_oneshot.as_mut() {
-            Some(o) => o.effort = Some(String::from("auto")),
+            Some(o) => o.effort = None,
             None => {
                 let _ = self.settings.apply("effort auto");
             }

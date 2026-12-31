@@ -238,7 +238,6 @@ impl App {
         let model = self.settings.oneshot_model_label();
         let effort = o
             .effort
-            .or(self.settings.effort())
             .map(|e| e.as_str().to_string())
             .unwrap_or_else(|| String::from("auto"));
         let rounds = o
@@ -335,11 +334,8 @@ impl App {
                 next.endpoint = Some(c[i].endpoint.clone());
             }
             1 => {
-                let mut ladder: Vec<Option<pearl_settings::Effort>> = vec![None];
-                ladder.extend(self.settings.dialect().rungs().iter().copied().map(Some));
-                let now = o.effort.or(self.settings.effort());
-                let i = ladder.iter().position(|e| *e == now).unwrap_or(0);
-                next.effort = ladder[step(i, ladder.len())];
+                self.settings.cycle_oneshot_effort(forward);
+                return;
             }
             _ => return,
         }

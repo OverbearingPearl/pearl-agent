@@ -555,7 +555,11 @@ impl<P: Provider + Sync> Runner<P> {
                     ..
                 }) if !effort_taught => {
                     effort_taught = true;
-                    let said = if self.row_effort(self.is_commit_handoff(id)).is_some() {
+                    // A oneshot row files its refusal against its own endpoint:
+                    // the bar's ladder is not the one this row was refused on.
+                    let said = if self.row_oneshot.is_some() {
+                        self.settings.refuse_the_field_for_oneshot()
+                    } else if self.row_effort(self.is_commit_handoff(id)).is_some() {
                         self.settings.refuse_the_field()
                     } else {
                         String::from("the endpoint refused the thinking field")

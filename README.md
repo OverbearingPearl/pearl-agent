@@ -105,7 +105,10 @@ pearl-chat "summarize this repo"
   `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel; a oneshot settles inside
   its own row, dispatching nothing and opening no rows except its merge back
   to the baseline, and is bounded by the round, fresh-token and (when a cost
-  unit is known) spend ceilings the human types, all starting at `∞`. A
+  unit is known) spend ceilings the human types, all starting at `∞`. Its
+  thinking effort is the row's own reading (`auto` sends no thinking field)
+  and the picker steps the whole ladder the row's endpoint can say, never the
+  status bar's. A
   normal row has no hidden round nudge and no automatic continuation.
   Context is a fact about the model, not a knob: the window is resolved from
   the model id -- with family and house fallbacks and provider-overflow

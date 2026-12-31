@@ -143,7 +143,7 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
 
     let queue = Queue::new();
     let spec = Oneshot {
-        model: Some("gpt-5-codex".into()),
+        model: None,
         endpoint: None,
         effort: None,
         rounds: Some(12),
@@ -160,6 +160,9 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
     queue.start(id).unwrap();
     queue.complete(id, "done").unwrap();
     let app = App::new(queue);
+    // The status bar's own rung: a oneshot row's effort is its own reading, so
+    // this must not ride the row.
+    app.settings.apply("effort high").unwrap();
     let report = snapshot_text(&snapshot(&app, 120, 30), "report").unwrap();
 
     assert!(
@@ -171,16 +174,20 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
         "the removed flow label remains in the report:\n{report}"
     );
     assert!(
-        report.contains("model   gpt-5-codex · this row"),
-        "the row's own model is not named as its own:\n{report}"
+        report.contains("model   deepseek-flash · the status bar"),
+        "the model that follows the bar is not told apart from the row's own:\n{report}"
     );
     assert!(
-        report.contains("· the status bar"),
-        "the reading that follows the bar is not told apart from the row's own:\n{report}"
+        report.contains("effort  auto · the endpoint decides"),
+        "the oneshot row took the status bar's effort:\n{report}"
     );
     assert!(
-        report.contains("window  400000 · the model"),
-        "the report did not use the row model's own context window:\n{report}"
+        !report.contains("effort  high"),
+        "the status bar's effort rode a oneshot row:\n{report}"
+    );
+    assert!(
+        report.contains("window  1000000 · the model"),
+        "the report did not use the model's own context window:\n{report}"
     );
     assert!(
         report.contains("rounds  12 · this row"),

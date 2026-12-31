@@ -454,3 +454,91 @@ async fn given_a_progress_sentence_when_later_rounds_are_silent_then_the_sentenc
         "one progress sentence did not reset the silence count"
     );
 }
+
+/// A provider that records every request and then submits through the
+/// sentinel, so a story can read what one oneshot round actually asked for.
+struct RecordsEffort {
+    asked: Mutex<Vec<Option<pearl_settings::Effort>>>,
+    calls: AtomicUsize,
+}
+
+impl Provider for RecordsEffort {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request.effort);
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: format!("call-{n}"),
+                kind: "function".into(),
+                function: Function {
+                    name: "bash".into(),
+                    arguments: format!(
+                        "{{\"command\":\"printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\\\nthe answer\\\\n'\"}}"
+                    ),
+                },
+            }],
+            usage: Default::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_a_status_bar_effort_when_a_oneshot_row_asks_then_it_sends_only_its_own() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let settings = Settings::new("mock");
+    settings.apply("effort high").unwrap();
+    let mut a = Runner::new(
+        Queue::new(),
+        RecordsEffort {
+            asked: Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        },
+        store,
+        "mock",
+    )
+    .with_settings(settings)
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
+
+    // The row reads `auto`: the status bar's `high` must not ride it.
+    let id = place_oneshot(&a, Oneshot::default());
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    {
+        let asked = a.provider().asked.lock().unwrap();
+        assert!(
+            asked.iter().all(|e| e.is_none()),
+            "a oneshot row with auto asked with the status bar's rung: {asked:?}"
+        );
+    }
+
+    // And the row's own rung is what goes on the wire when it has one.
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            effort: Some(String::from("low")),
+            ..Oneshot::default()
+        },
+    );
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = a.provider().asked.lock().unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|e| *e == Some(pearl_settings::Effort::Low)),
+        "the oneshot row's own rung never reached the endpoint: {asked:?}"
+    );
+    assert_eq!(
+        a.settings().effort(),
+        Some(pearl_settings::Effort::High),
+        "a oneshot row moved the status bar's effort"
+    );
+}

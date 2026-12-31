@@ -833,7 +833,10 @@ spend limits, all starting at `∞`; a
 A oneshot model picked from a candidate carries that candidate's endpoint with
 the row: the model and the server travel as one choice, so a model from one
 candidate is never sent to another candidate's endpoint when the status bar
-moves.
+moves. Its effort is the row's own too (ADR 249): `auto` there sends nothing,
+the ladder the `o` page walks is `auto` plus every rung the row's endpoint can
+say, and neither the page nor a refusal about the thinking field touches the
+status bar's effort or refusal ladder.
 
 Dispatch continuations are the one automatic row a line still opens: when every
 member of a dispatch batch has settled, the origin line opens one continuation

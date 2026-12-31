@@ -23,9 +23,11 @@ pub enum Position {
 }
 
 /// The readings a oneshot row carries: it must settle inside its own row, so
-/// it may not open lines or dispatch the work elsewhere. `None` on `model` or
-/// `effort` follows the bar; `None` on `rounds`, `tokens` or `spend` is a
-/// ceiling that is not there. `endpoint` is the endpoint the chosen `model`
+/// it may not open lines or dispatch the work elsewhere. `None` on `model`
+/// follows the bar, while `effort` is the row's own -- `None` there is `auto`,
+/// send nothing and let the endpoint decide, so a status bar rung never rides
+/// a oneshot row. `None` on `rounds`, `tokens` or `spend` is a ceiling that is
+/// not there. `endpoint` is the endpoint the chosen `model`
 /// belongs to: `None` follows the status bar's candidate, `Some("")` is the
 /// launch endpoint, and `Some(url)` is a candidate's own address.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1337,12 +1337,7 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
     }
     let effort = match &o.effort {
         Some(word) => (word.clone(), own),
-        None => (
-            bar.effort()
-                .map(|e| e.as_str().to_string())
-                .unwrap_or_else(|| String::from("auto")),
-            bar_said,
-        ),
+        None => (String::from("auto"), "the endpoint decides"),
     };
     rows.push(("effort", effort.0, effort.1));
     let window = match (&o.model, &o.endpoint) {
