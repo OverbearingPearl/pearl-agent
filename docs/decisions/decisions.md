@@ -233,4 +233,5 @@
 | 0234 | [Clip a working round's line beside its bill and frame its progress sentence](0234-clip-a-working-round-s-line-beside-its-bill-and-frame-its-progress-sentence.md) | Accepted |
 | 0235 | [Record a oneshot row's rounds the way a normal row's are recorded](0235-record-a-oneshot-row-s-rounds-the-way-a-normal-row-s-are-recorded.md) | Accepted |
 | 0236 | [Ask the human before a draft is split or a row is dispatched](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md) | Accepted. Amends |
+| 0237 | [Tell a fanned-out child which line it owns](0237-tell-a-fanned-out-child-which-line-it-owns.md) | Accepted. Amends |
 

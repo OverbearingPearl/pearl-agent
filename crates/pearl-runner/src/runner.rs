@@ -1893,6 +1893,20 @@ impl<P: Provider + Sync> Runner<P> {
             self.store.append(EntryRole::User, s)?;
         }
         self.queue.drain_steering(id)?;
+        // A dispatch that fanned one draft onto several lines copies the whole
+        // draft into every child: the child reads the same words its siblings
+        // read. Tell it which line it is the row for before its own words, so
+        // the parts about other lines are read as theirs instead of as work
+        // this tree cannot write. A same-line split already holds only its own
+        // task and needs no note.
+        if let Some(node) = self.queue.get(id)
+            && node.split_from.is_some()
+            && node.dispatch_group.is_some()
+            && let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid))
+        {
+            let note = crate::prompts::split_child_note(&line.name);
+            self.store.append(EntryRole::Note, note)?;
+        }
         self.store.append(EntryRole::User, title.clone())?;
         let session = self.row_session_dir(id);
         if let Some(root) = row_root.as_deref() {

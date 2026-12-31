@@ -195,14 +195,14 @@ split read off the draft's *shape* -- several lines that each read as an
 instruction, a marked list, a dropped lead-in -- is a guess about intent, so
 the surface opens a split card listing the rows it would make (numbered and cut
 to the card's width with `…`) and places nothing until the human presses
-`Enter`; `Esc` keeps the draft whole as one row (ADR 235). A separator the
+`Enter`; `Esc` keeps the draft whole as one row (ADR 236). A separator the
 author typed is acted on directly.
 
 A row whose text names another line is auto-dispatched when there is nobody to
 ask. A launch with a surface attached asks first: the row stops in `AwaitingInput`
 with a question naming every line it would go to, and only a `y` answer moves or
 fans it out; any other answer keeps it on its own line and the refusal is
-remembered, so the row is asked once (ADR 235). The question is a dispatch
+remembered, so the row is asked once (ADR 236). The question is a dispatch
 question, not a conversation: no round has started, so the answer decides where
 the row runs rather than steering a turn. Routing is free in
 every direction -- baseline to baseline, superproject to submodule and back,
@@ -228,8 +228,10 @@ has visited). When every member has settled, that origin line opens one
 continuation row that reviews their answers (ADRs 192, 199). The continuation
 is one-shot and never auto-routes by title; a dispatch batch member never opens
 a row: the continuation owns the review (ADR 189), and a dispatch that names a
-line the chain has already visited is a structural no-op (ADR 201). The
-continuation's
+line the chain has already visited is a structural no-op (ADR 201). A fan-out
+copies the parent's whole text into every child, so each cross-line child reads
+one note naming the line it owns before its own words, and a draft that reaches
+past its tree is reported rather than attempted (ADR 237). The continuation's
 view carries each batch member's own row, not the history of the line the
 member stood on, and its title names the boundary: it commits the pointers on
 its own line and does not write inside another line (ADR 194). Merge rows stay

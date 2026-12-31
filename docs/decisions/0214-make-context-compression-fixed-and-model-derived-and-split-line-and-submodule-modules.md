@@ -7,9 +7,12 @@ Date: 2026-12-29
 Accepted. Amends
 [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md).
 Amended by [224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md):
-the cache share alerts on its average, not a kept minimum; and by
+the cache share alerts on its average, not a kept minimum; by
 [225](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md):
-the decode rate is a time-weighted minute rate and alerts on that rate.
+the decode rate is a time-weighted minute rate and alerts on that rate; and by
+[237](0237-tell-a-fanned-out-child-which-line-it-owns.md): a fanned-out child
+reads a note naming its line before its own words, outside the static head so
+the shared prefix stays byte-identical.
 
 ## Context
 

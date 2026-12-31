@@ -9,7 +9,9 @@ Accepted. Amends
 decides from the text, but a split it read off the draft's *shape* is shown to
 the human before a row is placed. Amends
 [201](0201-only-a-workline-is-never-a-dispatch-target.md): dispatch still
-targets any baseline, but a launch with a surface asks first.
+targets any baseline, but a launch with a surface asks first. Amended by
+[237](0237-tell-a-fanned-out-child-which-line-it-owns.md): a child a dispatch
+fanned onto another line reads a note naming its own line before its words.
 
 ## Context
 

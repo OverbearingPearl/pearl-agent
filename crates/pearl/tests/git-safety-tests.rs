@@ -164,6 +164,41 @@ fn runner<P: Provider + Send + Sync + 'static>(
         .with_tools(dir, Policy::WorkspaceWrite)
 }
 
+/// A provider that keeps every request, so a story can read what the model was
+/// actually sent rather than what the code meant to send it.
+struct Recording(std::sync::Arc<std::sync::Mutex<Vec<CompletionRequest>>>);
+
+impl Recording {
+    fn new() -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())))
+    }
+
+    fn handle(&self) -> Self {
+        Self(self.0.clone())
+    }
+
+    /// Every message of every request, in the order the model read them.
+    fn said(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|request| request.messages.iter().map(|m| m.content.clone()))
+            .collect()
+    }
+}
+
+impl Provider for Recording {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.0.lock().unwrap().push(request);
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
 /// The same runner with a live surface attached: this is the launch a human is
 /// sitting at, the one that asks before dispatching.
 fn runner_at_surface<P: Provider + Send + Sync + 'static>(
@@ -1054,6 +1089,57 @@ async fn given_a_human_at_the_surface_when_a_row_names_two_submodules_then_nothi
             .unwrap_or_default()
             .contains("split into 2 lines"),
         "the parent did not report the split"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_fanned_out_child_when_its_model_is_asked_then_it_is_told_which_line_it_owns() {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let recorded = Recording::new();
+    let mut runner = runner_at_surface(&queue, sup.root.path(), recorded.handle());
+    let (id, _) = queue.append("sync tokenizer with parser");
+    for _ in 0..40 {
+        if queue.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
+            queue.answer(id, "y").unwrap();
+        }
+        if queue.get(id).map(|n| n.state) == Some(NodeState::Done) {
+            let settled = queue
+                .view()
+                .into_iter()
+                .filter(|node| node.split_from == Some(id))
+                .all(|child| child.state == NodeState::Done);
+            if settled {
+                break;
+            }
+        }
+        runner.step().await.unwrap();
+    }
+    let said = recorded.said();
+    let at_note = said
+        .iter()
+        .position(|text| text.contains("This row owns line:tokenizer"))
+        .unwrap_or_else(|| {
+            panic!("the tokenizer child was never told which line it owns: {said:#?}")
+        });
+    let note = &said[at_note];
+    assert!(
+        note.contains("the whole original draft"),
+        "the note did not say the draft was copied to every line: {note}"
+    );
+    let at_draft = said
+        .iter()
+        .position(|text| text.contains("sync tokenizer with parser"))
+        .unwrap_or_else(|| panic!("the child never read the draft itself: {said:#?}"));
+    assert!(
+        at_note < at_draft,
+        "the note came after the draft it explains: {said:#?}"
+    );
+    assert!(
+        said.iter()
+            .any(|text| text.contains("This row owns line:parser")),
+        "the parser child was never told which line it owns: {said:#?}"
     );
 }
 

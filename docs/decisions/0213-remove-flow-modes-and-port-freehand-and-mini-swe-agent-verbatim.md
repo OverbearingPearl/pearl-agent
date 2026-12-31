@@ -11,7 +11,9 @@ Accepted. Supersedes the aggressive/cautious split of
 [214](0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md),
 [216](0216-keep-request-prefixes-cache-stable-and-bound-carried-context.md),
 [220](0220-match-the-oneshot-instance-prompt-to-mini-swe-agent-s-rendered-whitespace.md)
-and [221](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md).
+and [221](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md),
+and by [237](0237-tell-a-fanned-out-child-which-line-it-owns.md): a fanned-out
+child carries one extra note before its own words.
 
 ## Context
 
