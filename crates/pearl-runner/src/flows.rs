@@ -16,13 +16,14 @@ use crate::ground;
 use crate::oneshot;
 use crate::progress::Reminder;
 use crate::replay::{look_image, normalize_tool_pairs, request_images};
-use crate::runner::{EMPTY_REPLY_DELAY_MS, MAX_NORMAL_TURNS, Runner, RunnerError};
+use crate::runner::{EMPTY_REPLY_DELAY_MS, MAX_NORMAL_TURNS, Runner, RunnerError, StreamTiming};
 use crate::runner::{act, clip_said, outcome_of, retryable_provider_error, round_turns, work};
 use pearl_context::{ContextBudget, SAFETY_TOKENS, estimate_text, window_from_overflow};
 use pearl_core::NodeId;
 use pearl_log::Role as EntryRole;
 use pearl_provider::{
-    ChatMessage, CompletionRequest, ImagePart, Provider, ProviderError, RefusalKind, Role, ToolSpec,
+    ChatMessage, Completion, CompletionRequest, ImagePart, Provider, ProviderError, RefusalKind,
+    Role, ToolSpec,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -99,6 +100,43 @@ impl ToolResult {
 }
 
 impl<P: Provider + Sync> Runner<P> {
+    /// Put one answered request on the row's bill.
+    ///
+    /// The two loops name their work differently (`work` for a normal round,
+    /// a format-error line for a failed oneshot parse) and only a round that
+    /// ran tools carries turns, but everything the bill itself is told -- the
+    /// usage, the time it took, the model asked, the images in the request,
+    /// the thought and the turns -- is read off the request and the
+    /// completion the same way in both, so it is read here once.
+    fn bill_round(
+        &mut self,
+        id: NodeId,
+        request: &CompletionRequest,
+        completion: &Completion,
+        elapsed_ms: u64,
+        timing: Option<StreamTiming>,
+        note: String,
+        turns: Vec<pearl_cost::Turn>,
+    ) {
+        self.learn(
+            id,
+            &request.messages,
+            completion.usage,
+            elapsed_ms,
+            timing,
+            note,
+            &request.model,
+            request_images(&request.messages),
+            completion
+                .reasoning
+                .as_deref()
+                .map(estimate_text)
+                .unwrap_or(0),
+            completion.reasoning.clone(),
+            turns,
+        );
+    }
+
     /// The tools one request offers. A normal row keeps Pearl's product tools
     /// and host tools; a oneshot row exposes only the single bash tool
     /// (currently following mini-swe-agent).
@@ -349,21 +387,13 @@ impl<P: Provider + Sync> Runner<P> {
         };
         self.keep_thinking(id, &completion, streamed.as_deref())?;
         let note = format!("context summary: {}", clip_said(&completion.content, 80));
-        self.learn(
+        self.bill_round(
             id,
-            &request.messages,
-            completion.usage,
+            &request,
+            &completion,
             began.elapsed().as_millis() as u64,
             timing,
             note,
-            model,
-            request_images(&request.messages),
-            completion
-                .reasoning
-                .as_deref()
-                .map(estimate_text)
-                .unwrap_or(0),
-            completion.reasoning.clone(),
             Vec::new(),
         );
         let Some(summary) = compaction::usable_summary(&completion) else {
@@ -618,21 +648,13 @@ impl<P: Provider + Sync> Runner<P> {
                     Role::Assistant,
                     completion.content.clone(),
                 ));
-                self.learn(
+                self.bill_round(
                     id,
-                    &request.messages,
-                    completion.usage,
+                    &request,
+                    &completion,
                     elapsed_ms,
                     timing,
                     note,
-                    &model,
-                    request_images(&request.messages),
-                    completion
-                        .reasoning
-                        .as_deref()
-                        .map(estimate_text)
-                        .unwrap_or(0),
-                    completion.reasoning.clone(),
                     Vec::new(),
                 );
                 totals.add(completion.usage);
@@ -658,21 +680,13 @@ impl<P: Provider + Sync> Runner<P> {
             progress.observe(&completion.content, Instant::now());
             last_prompt = completion.usage.prompt_tokens;
             totals.add(completion.usage);
-            self.learn(
+            self.bill_round(
                 id,
-                &request.messages,
-                completion.usage,
+                &request,
+                &completion,
                 elapsed_ms,
                 timing,
                 note,
-                &model,
-                request_images(&request.messages),
-                completion
-                    .reasoning
-                    .as_deref()
-                    .map(estimate_text)
-                    .unwrap_or(0),
-                completion.reasoning.clone(),
                 round_turns(&completion, Some(&root)),
             );
 
@@ -1036,21 +1050,13 @@ impl<P: Provider + Sync> Runner<P> {
                 }
                 Err(failure) => {
                     format_errors += 1;
-                    self.learn(
+                    self.bill_round(
                         id,
-                        &request.messages,
-                        completion.usage,
+                        &request,
+                        &completion,
                         elapsed_ms,
                         timing,
                         format!("format error: {}", clip_said(&failure.error, 80)),
-                        &model,
-                        request_images(&request.messages),
-                        completion
-                            .reasoning
-                            .as_deref()
-                            .map(estimate_text)
-                            .unwrap_or(0),
-                        completion.reasoning.clone(),
                         round_turns(&completion, Some(&root)),
                     );
                     let error_text = oneshot::format_error(&failure.error);
@@ -1070,21 +1076,13 @@ impl<P: Provider + Sync> Runner<P> {
             // call it asked for, with the answer beside its calls, so the two
             // loops draw one kind of round line and `T` opens the same blocks.
             let note = work(&completion, Some(&root));
-            self.learn(
+            self.bill_round(
                 id,
-                &request.messages,
-                completion.usage,
+                &request,
+                &completion,
                 elapsed_ms,
                 timing,
                 note,
-                &model,
-                request_images(&request.messages),
-                completion
-                    .reasoning
-                    .as_deref()
-                    .map(estimate_text)
-                    .unwrap_or(0),
-                completion.reasoning.clone(),
                 round_turns(&completion, Some(&root)),
             );
 
@@ -1193,21 +1191,13 @@ impl<P: Provider + Sync> Runner<P> {
             }
         };
         self.keep_thinking(id, &completion, streamed.as_deref())?;
-        self.learn(
+        self.bill_round(
             id,
-            &request.messages,
-            completion.usage,
+            &request,
+            &completion,
             began.elapsed().as_millis() as u64,
             timing,
             String::from("context compaction"),
-            model,
-            request_images(&request.messages),
-            completion
-                .reasoning
-                .as_deref()
-                .map(estimate_text)
-                .unwrap_or(0),
-            completion.reasoning.clone(),
             Vec::new(),
         );
         let Some(summary) = compaction::usable_summary(&completion) else {
