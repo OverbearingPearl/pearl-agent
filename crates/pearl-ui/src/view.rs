@@ -915,8 +915,9 @@ fn rule_title(title: &str) -> Line<'static> {
 }
 
 /// The keys a window owns, painted as key-and-sentence pairs between the
-/// rule's air and its closing stub. The text is the hint's own; only the
-/// weight says where the fingers go.
+/// rule's air and its closing stub. The text is the hint's own; the hue says
+/// where the fingers go, the same split the badge legend below the rows
+/// makes.
 fn rule_hint(hint: &str) -> Line<'static> {
     let (body, tail) = match hint.strip_suffix(" ──") {
         Some(body) => (body, Some(" ──")),
@@ -933,15 +934,17 @@ fn rule_hint(hint: &str) -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
-        // Only weight says where the fingers go: the key carries it and the
-        // sentence beside it stays in the pane's own ink. `style::key()` adds
-        // the furniture dim the rule's own glyphs wear, and a dim sentence on
-        // a dim rule is a key nobody can read.
+        // The badge legend beside the rows splits a glyph from its word the
+        // same way: the part the hand reaches for carries the accent hue, the
+        // sentence that explains it stays the pane's own ink. Neither wears
+        // the rule's dim, and `style::key()` is the wrong style here -- its
+        // dimness is the furniture weight a legend's words wear, and a dim
+        // key on a dim rule is a key nobody can read.
         if let Some((key, said)) = item.split_once(' ') {
-            spans.push(Span::styled(key.to_string(), style::strong()));
+            spans.push(Span::styled(key.to_string(), style::rule_key()));
             spans.push(Span::raw(format!(" {said}")));
         } else {
-            spans.push(Span::styled(item.to_string(), style::strong()));
+            spans.push(Span::styled(item.to_string(), style::rule_key()));
         }
     }
     if let Some(tail) = tail {

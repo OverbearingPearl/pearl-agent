@@ -4,8 +4,9 @@ Date: 2026-11-25
 
 ## Status
 
-Amended by [ADR 44](0044-why-an-example-underlines-the-part-the-human-types.md)
-and [ADR 63](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md)
+Amended by [ADR 44](0044-why-an-example-underlines-the-part-the-human-types.md),
+[ADR 63](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md) and
+[ADR 239](0239-give-a-rule-s-keys-the-accent-hue-and-its-border-the-terminal-s-own-dim.md)
 
 ## Context
 

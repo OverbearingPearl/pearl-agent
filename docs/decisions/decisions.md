@@ -24,7 +24,7 @@
 | 0021 | [Why display width comes from unicode-width](0021-why-display-width-comes-from-unicode-width.md) | Accepted |
 | 0022 | [Why the null device is writable under every policy](0022-why-the-null-device-is-writable-under-every-policy.md) | Amended by the note under "Decision" on Windows. |
 | 0023 | [Why a launch begins a conversation](0023-why-a-launch-begins-a-conversation.md) | Accepted |
-| 0024 | [Why the surface owns weight, not colours](0024-why-the-surface-owns-weight-not-colours.md) | Amended by [ADR 44](0044-why-an-example-underlines-the-part-the-human-types.md) |
+| 0024 | [Why the surface owns weight, not colours](0024-why-the-surface-owns-weight-not-colours.md) | Amended by [ADR 44](0044-why-an-example-underlines-the-part-the-human-types.md), |
 | 0026 | [Why the draft is a buffer and not a line](0026-why-the-draft-is-a-buffer-and-not-a-line.md) | Accepted |
 | 0027 | [Why the editors are crates of their own](0027-why-the-editors-are-crates-of-their-own.md) | Accepted |
 | 0028 | [Why undo replays one operation instead of a tree](0028-why-undo-replays-one-operation-instead-of-a-tree.md) | Accepted. Amended by [66](0066-why-the-row-is-the-unit-of-undo.md) on the unit |
@@ -235,4 +235,5 @@
 | 0236 | [Ask the human before a draft is split or a row is dispatched](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md) | Accepted. Amends |
 | 0237 | [Retry a lost network by going on and a failed task by starting over](0237-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md) | Accepted. |
 | 0238 | [Tell a fanned-out child which line it owns](0238-tell-a-fanned-out-child-which-line-it-owns.md) | Accepted. Amends |
+| 0239 | [Give a rule's keys the accent hue and its border the terminal's own dim](0239-give-a-rule-s-keys-the-accent-hue-and-its-border-the-terminal-s-own-dim.md) | Accepted. Amends |
 

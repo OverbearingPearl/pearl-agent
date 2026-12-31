@@ -7,6 +7,9 @@ Date: 2026-12-30
 Accepted. Amends
 [133](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md),
 whose cost note left the badge legend to the glossary and the `?` screen.
+Amended by
+[239](0239-give-a-rule-s-keys-the-accent-hue-and-its-border-the-terminal-s-own-dim.md),
+which gave the legend's styling to a rule's keys as well.
 
 ## Context
 

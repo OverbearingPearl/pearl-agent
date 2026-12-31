@@ -1052,6 +1052,69 @@ fn rule_words_keep_the_pane_ink_and_not_the_border_grey() {
     let _ = &mut app;
 }
 
+/// The rule's hint makes the same split the badge legend under the rows does:
+/// the key the hand reaches for is weighted and carries the accent hue, the
+/// sentence beside it stays the pane's own ink, and the rule itself -- its
+/// line and the hint's separators -- is the terminal's own dim, with no grey
+/// slot of ours that lands darker than the words it surrounds.
+#[rstest]
+fn the_rule_hint_weights_its_key_and_dims_only_its_rule() {
+    let queue = default_queue();
+    let app = App::new(queue);
+
+    let drawn = screen(&app, 120, 30);
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains('\u{256d}'))
+        .expect("the queue's top rule is not on screen");
+    let cell = |needle: &str| {
+        let at = row
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not on the queue's top rule: {row:?}"));
+        let x = row[..at].chars().count() as u16;
+        pearl_ui::cell_style(&app, 120, 30, (x, y as u16))
+    };
+
+    let (key_fg, key) = cell("Tab view");
+    assert!(
+        key.contains(ratatui::style::Modifier::BOLD),
+        "the key on the rule is not weighted: {key:?}"
+    );
+    assert!(
+        !key.contains(ratatui::style::Modifier::DIM),
+        "the key wears the rule's dimness: {key:?}"
+    );
+    assert_eq!(
+        key_fg,
+        ratatui::style::Color::Reset,
+        "the key kept a colour of ours in a terminal that named none"
+    );
+
+    let (word_fg, word) = cell("task");
+    assert!(
+        !word.contains(ratatui::style::Modifier::BOLD)
+            && !word.contains(ratatui::style::Modifier::DIM),
+        "the sentence beside the key is weighted or dimmed: {word:?}"
+    );
+    assert_eq!(
+        word_fg,
+        ratatui::style::Color::Reset,
+        "the sentence beside the key kept a colour of ours"
+    );
+
+    let (rule_fg, rule) = cell("\u{2500}");
+    assert!(
+        rule.contains(ratatui::style::Modifier::DIM),
+        "the rule is not the terminal's own dim: {rule:?}"
+    );
+    assert_eq!(
+        rule_fg,
+        ratatui::style::Color::Reset,
+        "the rule kept a grey of ours: {rule:?}"
+    );
+}
+
 #[rstest]
 fn a_wide_flash_glyph_clears_the_cell_it_covers() {
     let queue = default_queue();
