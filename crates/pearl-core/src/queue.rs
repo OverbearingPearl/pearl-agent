@@ -55,6 +55,15 @@ fn baseline_of<'a>(
         .or_else(|| lines.iter().find(named))
 }
 
+/// A row title as a short one-line quote a prompt can carry: whitespace
+/// collapsed, cut to `room` characters. `None` when nothing is left to quote.
+fn quoted(title: &str, room: usize) -> Option<String> {
+    let words = crate::one_line(title);
+    let cut: String = words.chars().take(room.max(1)).collect();
+    let cut = cut.trim();
+    (!cut.is_empty()).then(|| cut.to_string())
+}
+
 /// A stable identity for a piece of work named by a row title: runs of
 /// whitespace collapse to one space, surrounding space is dropped, and ASCII
 /// letters are lowercased. Structural guards compare this instead of exact
@@ -1936,6 +1945,74 @@ impl Queue {
 
     /// The rows whose conversation may go into a request for `id`: rows up to
     /// and including it in list order, on its own work line.
+    /// The words the human wrote for the work this row belongs to, or `None`
+    /// when neither its lineage nor its line holds any.
+    ///
+    /// A row PEARL opened carries an English template title -- `Resolve merge
+    /// conflicts: ...`, `Commit the resolved merge with git`, `Continue after
+    /// ... settled.` -- and starts a conversation of its own, so a model asked
+    /// to answer it sees no word the human wrote and answers in English. The
+    /// pointer a row was opened with is the way back to that human's own
+    /// sentence: the walk follows every structural link (`opened_after`,
+    /// `commit_of`, `split_from`, `carried_from`, and the members of its
+    /// dispatch batch) breadth first, so the nearest human row wins, and a
+    /// visited set ends it on a malformed chain. A row opened on a line with no
+    /// pointer back -- the resolve and commit rows a merge opens land that way
+    /// -- falls back to the nearest human row before it on the same line.
+    ///
+    /// The anchor is a sample of the human's language, not a task: the caller
+    /// quotes it to the model and the model reads the language off it. Nothing
+    /// here names a language or keeps a table, which is why it works for a
+    /// language with no settings entry and for a mixed one.
+    pub fn language_anchor(&self, id: NodeId, room: usize) -> Option<String> {
+        let tree = self.tree();
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut next: std::collections::VecDeque<NodeId> = std::collections::VecDeque::new();
+        next.push_back(id);
+        while let Some(at) = next.pop_front() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let Some(node) = tree.nodes.get(&at) else {
+                continue;
+            };
+            if node.typed_by_human()
+                && let Some(words) = quoted(&node.title, room)
+            {
+                return Some(words);
+            }
+            for link in [
+                node.opened_after,
+                node.commit_of,
+                node.split_from,
+                node.carried_from,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                next.push_back(link);
+            }
+            if let Some(group) = node.dispatch_group {
+                for member in tree.group_members(group) {
+                    next.push_back(member);
+                }
+            }
+        }
+        let line = tree.line_of_node(id)?;
+        // The row this one was opened for is the newest row the person wrote
+        // on this line before it: `open_resolve` puts a merge's resolve row
+        // ahead of the line's unsettled rows, so display order cannot say
+        // which came first, while `serial` is stamped as each row is built.
+        let mine = tree.nodes.get(&id)?.serial;
+        tree.nodes
+            .values()
+            .filter(|node| node.serial < mine)
+            .filter(|node| tree.line_of_node(node.id) == Some(line))
+            .filter(|node| node.typed_by_human())
+            .max_by_key(|node| node.serial)
+            .and_then(|node| quoted(&node.title, room))
+    }
+
     pub fn context_tasks(&self, id: NodeId) -> std::collections::HashSet<String> {
         self.tree().context_tasks(id)
     }

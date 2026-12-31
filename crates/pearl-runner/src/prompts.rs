@@ -19,7 +19,12 @@ pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appen
 /// same cached prefix. It asks for short, user-facing prose beside a tool
 /// call, which is also the only memory the model gets of its own plan on the
 /// next request (ADR 155).
-pub(crate) const NORMAL_PROGRESS: &str = "\n## Progress updates\nBefore your first tool call, state in one sentence what you are about to do. While working, give short updates at key moments: when you find something, change direction, or hit a blocker. Brief is good; silent is not. One sentence per update is almost always enough. Use the person's language.\nShare useful findings, decisions and next steps, not your internal deliberation. Group related operations into one update rather than narrating each tool call. Do not invent progress or repeat an update when nothing has changed.\nBefore a lengthy operation, briefly say what you are doing and why. If work remains, include your update with the next tool call in the same response: a reply without a tool call ends your turn. Finish with the result, not a promise to keep working.\n";
+///
+/// The language rule speaks about prose, not about updates alone: a person
+/// who asks in Chinese reads the answer in Chinese too, and the note the
+/// harness appends (`language_note`) is what names that language for a row
+/// whose own task text is PEARL's English wording (ADR 240).
+pub(crate) const NORMAL_PROGRESS: &str = "\n## Progress updates\nBefore your first tool call, state in one sentence what you are about to do. While working, give short updates at key moments: when you find something, change direction, or hit a blocker. Brief is good; silent is not. One sentence per update is almost always enough.\nWrite your prose, your progress updates and your final answer alike, in the language the person writes in. When the harness gives you a note quoting the person's own words, that is the language to write in; code, paths and tool arguments stay literal either way.\nShare useful findings, decisions and next steps, not your internal deliberation. Group related operations into one update rather than narrating each tool call. Do not invent progress or repeat an update when nothing has changed.\nBefore a lengthy operation, briefly say what you are doing and why. If work remains, include your update with the next tool call in the same response: a reply without a tool call ends your turn. Finish with the result, not a promise to keep working.\n";
 
 const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash. Read only the range you need and do not rescan a large file or log with a fresh script.";
 const READ_ONLY_GUIDE: &str =
@@ -129,6 +134,22 @@ pub(crate) fn normal_ground(
     out
 }
 
+/// The note that names the language a row writes in, for a row whose own task
+/// text is PEARL's English wording (ADR 240).
+///
+/// The quote is the person's own words from the nearest row they typed. It is
+/// a sample, not a task: nothing here names a language, so a French, Chinese
+/// or mixed request needs no table, and a model that has never seen the name
+/// of the script still reads it off the words.
+pub(crate) fn language_note(sample: &str) -> String {
+    format!(
+        "[harness] The person wrote this work in the language of the words below. \
+         Write your prose, your progress updates and your final answer in that \
+         language; code, paths and tool arguments stay literal. These are sample \
+         words, not a new task: “{sample}”"
+    )
+}
+
 /// The note a row carries when a dispatch fanned one draft onto several
 /// lines: the child's text is the whole draft, so it is told which line it is
 /// the row for and that the rest belongs to its siblings. It is a fact about
@@ -152,8 +173,25 @@ pub(crate) const ONESHOT_SYSTEM: &str =
 /// The oneshot bash tool's description.
 pub(crate) const ONESHOT_BASH_DESCRIPTION: &str = "Execute a bash command";
 
+/// The oneshot instance prompt's language clause, added after mini-swe-agent's
+/// `instance_template` and after the task it answers (ADR 240).
+///
+/// The upstream template is English and asks for "reasoning text" without
+/// saying which language; a person who wrote the task in Chinese read an
+/// English answer and English updates. The quote is the person's own words,
+/// exactly as `language_note` uses them, so a oneshot row and a normal row
+/// answer alike.
+pub(crate) fn oneshot_language_clause(sample: &str) -> String {
+    format!(
+        "Write your reasoning text, your progress updates and your final answer in the \
+         language of the person's words below; code, paths and command arguments stay \
+         literal. These are sample words, not a new task: “{sample}”\n\n"
+    )
+}
+
 /// The oneshot instance template, currently copied from mini-swe-agent's
-/// `instance_template`, rendered for a task on this machine.
+/// `instance_template`, rendered for a task on this machine, with the
+/// person's own words quoted when the row knows them (ADR 240).
 pub(crate) fn oneshot_instance_prompt(
     task: &str,
     sentinel: &str,
@@ -161,6 +199,7 @@ pub(crate) fn oneshot_instance_prompt(
     release: &str,
     version: &str,
     machine: &str,
+    language: Option<&str>,
 ) -> String {
     let sed = if system == "Darwin" {
         "### Edit files with sed:<important>\nYou are on MacOS. For all the below examples, you need to use `sed -i ''` instead of `sed -i`.\n</important>```bash\n"
@@ -169,6 +208,7 @@ pub(crate) fn oneshot_instance_prompt(
     };
     format!(
         "Please solve this issue: {task}\n\n\
+{language}\
 You can execute bash commands and edit files to implement the necessary changes.\n\n\
 ## Recommended Workflow\n\n\
 This workflow should be done step-by-step so that you can iterate on your changes and any possible problems.\n\n\
@@ -235,6 +275,7 @@ anything\n\
         release = release,
         version = version,
         machine = machine,
+        language = language.map(oneshot_language_clause).unwrap_or_default(),
         sed = sed,
     )
 }
@@ -437,8 +478,25 @@ mod tests {
                 "6.0",
                 "#1",
                 "x86_64",
+                None,
             ),
             include_str!("../tests/golden/oneshot-instance-linux.txt")
+        );
+        assert_eq!(
+            oneshot_instance_prompt(
+                "do the thing",
+                "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT",
+                "Linux",
+                "6.0",
+                "#1",
+                "x86_64",
+                Some("修复合并冲突"),
+            ),
+            include_str!("../tests/golden/oneshot-instance-linux-language.txt")
+        );
+        assert_eq!(
+            language_note("修复合并冲突"),
+            include_str!("../tests/golden/language-note.txt")
         );
         assert_eq!(
             oneshot_format_error("bad"),

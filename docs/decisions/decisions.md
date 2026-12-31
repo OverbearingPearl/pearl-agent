@@ -164,7 +164,7 @@
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amended by |
 | 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
 | 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md), |
-| 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted |
+| 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted. The clause this record put in the ground was dropped when the port |
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 | 0170 | [Point a repeated shell read at the entry that already answered it](0170-point-a-repeated-shell-read-at-the-entry-that-already-answered-it.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
 | 0171 | [Keep the answer to a few sentences](0171-keep-the-answer-to-a-few-sentences.md) | Accepted |
@@ -236,4 +236,5 @@
 | 0237 | [Retry a lost network by going on and a failed task by starting over](0237-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md) | Accepted. |
 | 0238 | [Tell a fanned-out child which line it owns](0238-tell-a-fanned-out-child-which-line-it-owns.md) | Accepted. Amends |
 | 0239 | [Give a rule's keys the accent hue and its border the terminal's own dim](0239-give-a-rule-s-keys-the-accent-hue-and-its-border-the-terminal-s-own-dim.md) | Accepted. Amends |
+| 0240 | [Quote the person's own words so a row answers in their language](0240-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md) | Accepted. Amends |
 

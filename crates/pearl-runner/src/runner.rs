@@ -138,6 +138,10 @@ fn commit_row_effort(asked: Option<pearl_settings::Effort>) -> Option<pearl_sett
 /// before Pearl aborts it and leaves the checkout clean for the human.
 const MERGE_ATTEMPTS: u32 = 3;
 
+/// How many characters of the person's own words a prompt quotes: enough to
+/// read a language off, short enough to stay a sample rather than a task.
+pub(crate) const LANGUAGE_SAMPLE_CHARS: usize = 40;
+
 /// An error from the provider, the log, or the queue.
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
@@ -427,6 +431,12 @@ impl<P: Provider + Sync> Runner<P> {
     /// The live surface reader, when a surface is attached.
     pub(crate) fn surface_read(&self) -> Option<&SurfaceRead> {
         self.surface.as_ref()
+    }
+
+    /// The person's own words for the work `id` belongs to, as a short sample
+    /// a prompt can quote (ADR 240). `None` when no row it came from holds any.
+    pub(crate) fn language_anchor(&self, id: NodeId) -> Option<String> {
+        self.queue.language_anchor(id, LANGUAGE_SAMPLE_CHARS)
     }
 
     /// The conversation this task starts from: the rows at or above it on its
@@ -1911,6 +1921,19 @@ impl<P: Provider + Sync> Runner<P> {
                 && let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid))
             {
                 let note = crate::prompts::split_child_note(&line.name);
+                self.store.append(EntryRole::Note, note)?;
+            }
+            // A row PEARL opened reads PEARL's English wording for its task,
+            // and starts a conversation of its own, so nothing in it says what
+            // language the person writes in. Quote their nearest own words
+            // (ADR 240). A row whose title already holds those words -- the
+            // human's own row, a split child that carries the draft -- needs
+            // no note.
+            if self.row_oneshot.is_none()
+                && let Some(sample) = self.language_anchor(id)
+                && !pearl_core::one_line(&title).contains(&sample)
+            {
+                let note = crate::prompts::language_note(&sample);
                 self.store.append(EntryRole::Note, note)?;
             }
             self.store.append(EntryRole::User, title.clone())?;

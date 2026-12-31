@@ -927,7 +927,10 @@ impl<P: Provider + Sync> Runner<P> {
             .unwrap_or_else(|| PathBuf::from("."));
         let model = self.row_model();
         let system = String::from(oneshot::SYSTEM_TEMPLATE);
-        let instance = oneshot::instance_prompt(title);
+        // mini-swe-agent's template says nothing about which language to write
+        // in, so a oneshot row is told whenever the person's words are known --
+        // even when they are the row's own task text (ADR 240).
+        let instance = oneshot::instance_prompt(title, self.language_anchor(id).as_deref());
         let mut messages = vec![
             ChatMessage::new(Role::System, system.clone()),
             ChatMessage::new(Role::User, instance),

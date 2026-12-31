@@ -4,7 +4,12 @@ Date: 2026-12-25
 
 ## Status
 
-Accepted
+Accepted. The clause this record put in the ground was dropped when the port
+in [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md)
+rewrote the ground; the rule it states is restored, in another place and for
+both row kinds, by
+[240](0240-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md).
+The `next`-block half of the decision lives on in the block's own writer.
 
 ## Context
 

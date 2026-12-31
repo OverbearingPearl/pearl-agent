@@ -54,10 +54,14 @@ pub(crate) fn bash_spec() -> ToolSpec {
 }
 
 /// The oneshot instance template, currently copied from mini-swe-agent's
-/// `instance_template`, rendered for a task on this machine.
-pub(crate) fn instance_prompt(task: &str) -> String {
+/// `instance_template`, rendered for a task on this machine. `language` is the
+/// person's own words when the row knows them, so a oneshot row answers in the
+/// language it was asked in (ADR 240).
+pub(crate) fn instance_prompt(task: &str, language: Option<&str>) -> String {
     let (system, release, version, machine) = uname();
-    crate::prompts::oneshot_instance_prompt(task, SENTINEL, &system, &release, &version, &machine)
+    crate::prompts::oneshot_instance_prompt(
+        task, SENTINEL, &system, &release, &version, &machine, language,
+    )
 }
 
 /// The `system`, `release`, `version`, `machine` fields `platform.uname()`
@@ -321,7 +325,7 @@ mod tests {
 
     #[test]
     fn instance_prompt_matches_oneshot_template() {
-        let prompt = instance_prompt("do the thing");
+        let prompt = instance_prompt("do the thing", None);
         assert!(prompt.starts_with(
             "Please solve this issue: do the thing\n\nYou can execute bash commands and edit files to implement the necessary changes."
         ));
