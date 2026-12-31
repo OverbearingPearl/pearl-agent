@@ -258,7 +258,13 @@ surface never relocates a task the human placed.
 A task that names other lines dispatches rows onto those lines' baselines: one
 named baseline moves the row, several fan out one row per baseline. Every
 target is a baseline: nobody dispatches to a workline, and every other
-direction is allowed (ADR 201). Every dispatched row carries a `dispatch_group`
+direction is allowed (ADR 201). With a surface attached the human is asked
+first: the question stands on the row in `AwaitingInput`, the runner waits on
+that row while it stands -- so the line's later rows do not run past it --
+only a `y` answer moves or fans the row out, and a refusal is remembered so
+the row is asked once (ADRs 236, 243). A question never outlives its row, and a
+row PEARL wrote itself (a commit of another row's paths, a sync-resolve of a
+merge) is never routed by its own title (ADR 243). Every dispatched row carries a `dispatch_group`
 token, the `dispatch_origin` line, and the `dispatch_lineage` of lines the work
 has passed through. When every member of a batch has settled, the origin line
 opens one **continuation** row that reads the member answers (ADRs 192, 199).

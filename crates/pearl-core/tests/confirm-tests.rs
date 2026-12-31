@@ -71,3 +71,53 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a row that stopped on a question"
+    when "it finishes where it stood"
+    then "the question goes with the row instead of standing over a row nothing can answer" {
+        let q = Queue::new();
+        let (id, _) = q.append("sync tokenizer with parser");
+        q.start(id).unwrap();
+        q.ask(id, "which file?").unwrap();
+        // The row is put back to `Running` the way an answer does, and then
+        // finishes: a question left behind would outlive the row it belonged
+        // to, with no answer able to reach it.
+        q.answer(id, "done").unwrap();
+        q.complete(id, "all done").unwrap();
+        let done = q.get(id).unwrap();
+        assert_eq!(done.state, NodeState::Done);
+        assert!(
+            done.question.is_none(),
+            "a finished row still carried the question it stopped on: {:?}",
+            done.question
+        );
+        assert!(
+            q.awaiting_question(&[]).is_none(),
+            "the surface was still offered a question from a row that is over"
+        );
+    }
+}
+
+gwt! {
+    given "a row that stopped on a question"
+    when "the human cancels it"
+    then "the question goes with the row instead of waiting for an answer that cannot arrive" {
+        let q = Queue::new();
+        let (id, _) = q.append("sync tokenizer with parser");
+        q.start(id).unwrap();
+        q.ask(id, "which file?").unwrap();
+        q.cancel(id).unwrap();
+        let cancelled = q.get(id).unwrap();
+        assert_eq!(cancelled.state, NodeState::Cancelled);
+        assert!(
+            cancelled.question.is_none(),
+            "a cancelled row still carried the question it stopped on: {:?}",
+            cancelled.question
+        );
+        assert!(
+            q.awaiting_question(&[]).is_none(),
+            "the surface was still offered a question from a cancelled row"
+        );
+    }
+}

@@ -239,4 +239,5 @@
 | 0240 | [Drop a mouse escape tail in a focused draft](0240-drop-a-mouse-escape-tail-in-a-focused-draft.md) | Accepted. Extends |
 | 0241 | [Read a draft's split before it is committed and cut joins whole](0241-read-a-draft-s-split-before-it-is-committed-and-cut-joins-whole.md) | Accepted. Amends |
 | 0242 | [Quote the person's own words so a row answers in their language](0242-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md) | Accepted. Amends |
+| 0243 | [Hold the row on a dispatch question and never route a row PEARL wrote](0243-hold-the-row-on-a-dispatch-question-and-never-route-a-row-pearl-wrote.md) | Accepted. Amends |
 

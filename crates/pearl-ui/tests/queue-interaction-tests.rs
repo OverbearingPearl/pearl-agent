@@ -439,6 +439,69 @@ fn ctrl_c_with_a_put_down_draft_closes_overlays_before_leaving() {
 }
 
 #[rstest]
+fn a_question_on_a_row_that_finished_leaves_the_line_quiet() {
+    let queue = Queue::new();
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    queue.ask(asker, "which file?").unwrap();
+    queue.focus_on(asker).unwrap();
+    let mut app = App::new(queue);
+    app.offer_question();
+    says(
+        &app,
+        "which file?",
+        "the question was not offered on the line",
+    );
+
+    // The row settles while its question is on the line: nothing can answer it
+    // any more, so the line must not keep showing it.
+    app.queue.answer(asker, "done").unwrap();
+    app.queue.complete(asker, "done").unwrap();
+    app.offer_question();
+    assert!(
+        app.notice.is_none(),
+        "a question from a row that is over stayed on the line: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn a_question_put_down_with_escape_stays_down() {
+    let queue = Queue::new();
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    queue.ask(asker, "which file?").unwrap();
+    queue.focus_on(asker).unwrap();
+    let mut app = App::new(queue);
+    app.offer_question();
+    says(
+        &app,
+        "which file?",
+        "the question was not offered on the line",
+    );
+
+    app.handle_key(key(KeyCode::Esc));
+    assert!(
+        app.notice.is_none(),
+        "Esc left the question on the line: {:?}",
+        app.notice
+    );
+    // The next frame must not put it straight back: a question the human put
+    // down is one they already read.
+    app.offer_question();
+    assert!(
+        app.notice.is_none(),
+        "a question put down with Esc came straight back: {:?}",
+        app.notice
+    );
+    // The row still carries it, so answering from its row still works.
+    assert_eq!(
+        app.queue.get(asker).unwrap().question.as_deref(),
+        Some("which file?")
+    );
+}
+
+#[rstest]
 fn a_question_notice_does_not_promise_s_from_another_row() {
     let queue = Queue::new();
     let (first, _) = queue.append("first");

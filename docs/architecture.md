@@ -200,11 +200,17 @@ author typed is acted on directly.
 
 A row whose text names another line is auto-dispatched when there is nobody to
 ask. A launch with a surface attached asks first: the row stops in `AwaitingInput`
-with a question naming every line it would go to, and only a `y` answer moves or
-fans it out; any other answer keeps it on its own line and the refusal is
-remembered, so the row is asked once (ADR 236). The question is a dispatch
-question, not a conversation: no round has started, so the answer decides where
-the row runs rather than steering a turn. Routing is free in
+with a question naming every line it would go to, and the runner waits on that
+row for as long as the question stands -- the line and its lane stay busy, so
+the rows queued behind it do not run past it. Only a `y` answer moves or fans it
+out; any other answer keeps it on its own line and the refusal is remembered, so
+the row is asked once (ADRs 236, 243). A question never outlives its row: a row
+that finishes, fails, is cancelled or is taken away ends the question with
+itself. The question is a dispatch question, not a conversation: no round has
+started, so the answer decides where the row runs rather than steering a turn.
+A row PEARL wrote itself -- a commit of another row's paths, a sync-resolve of a
+merge -- is never routed: its title names files, not a place to move the work.
+Routing is free in
 every direction -- baseline to baseline, superproject to submodule and back,
 sibling to sibling, cross-repository, and workline to baseline -- with one
 structural restriction: a dispatch never lands on a workline, because a

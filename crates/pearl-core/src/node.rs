@@ -455,13 +455,15 @@ impl Node {
 
     /// Whether PEARL opened this row on its own: a continuation after another
     /// row, a merge row, a conflict resolve row, a split child, a carrier of
-    /// another line's answer, or a dispatch continuation. A row a human made
-    /// or took over carries `by_human` and is not PEARL's.
+    /// another line's answer, a commit of another row's paths, or a dispatch
+    /// continuation. A row a human made or took over carries `by_human` and is
+    /// not PEARL's.
     pub fn pearl_opened(&self) -> bool {
         !self.by_human
             && (self.opened_after.is_some()
                 || self.merge_of.is_some()
                 || self.resolve
+                || self.commit_of.is_some()
                 || self.split_from.is_some()
                 || self.carried_from.is_some()
                 || self.dispatch_continuation)

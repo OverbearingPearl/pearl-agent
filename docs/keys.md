@@ -211,8 +211,10 @@ explicit message still overrides it. Worktree removal stays conservative.
   stop while a row is in flight, and a second `q` forces the exit.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
   the queue while the words wait (or completes a path under the caret); `Esc`
-  puts a draft down with its words kept. `C-c` does the same outside plain
-  style; in plain style it copies the draft's own selection instead.
+  puts a draft down with its words kept, and on a question the line is showing
+  puts that question down for good: the row keeps it, and the line stops
+  offering it until the row asks something new. `C-c` does the same outside
+  plain style; in plain style it copies the draft's own selection instead.
 - `y`, with the keys on the queue, copies the focused task — words, notices,
   answer — to the clipboard. While a draft is focused, `y` edits the draft: put
   it down with `Tab` or `Esc` (its words wait for `Tab` back), then press `y`
