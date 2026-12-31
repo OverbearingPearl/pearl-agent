@@ -1131,6 +1131,26 @@ impl App {
         if self.vim_normal() {
             return Some(String::from("i insert"));
         }
+        // A draft whose own punctuation and structure read as several tasks
+        // says so as it is typed, before Enter commits it: the number of rows
+        // it would become, and whether Enter acts on that reading or asks
+        // first. A split nobody saw coming is a split the human only reads
+        // about once the rows are already in the queue.
+        if matches!(
+            input.kind,
+            InputKind::Append | InputKind::InsertNow | InputKind::Oneshot
+        ) && input.pictures.is_empty()
+        {
+            let split = pearl_core::split_draft(input.draft.text());
+            if split.tasks.len() > 1 {
+                let rows = split.tasks.len();
+                return Some(if split.guessed {
+                    format!("{rows} rows -- ⏎ asks first")
+                } else {
+                    format!("{rows} rows -- ⏎ splits")
+                });
+            }
+        }
         if input.draft.has_break()
             || !matches!(
                 input.kind,

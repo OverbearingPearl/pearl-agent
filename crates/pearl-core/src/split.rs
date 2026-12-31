@@ -148,8 +148,9 @@ fn split_on_separators(text: &str) -> Vec<String> {
 }
 
 /// The first structural separator in `text`: its byte offset and its byte
-/// length. Semicolons split anywhere outside a quotation; the word joins
-/// require the punctuation that makes them a join rather than prose.
+/// length. A word join is matched before the bare punctuation it starts with,
+/// so `；然后` is cut whole rather than leaving `然后` at the head of the next
+/// row. A mark inside a quotation, a code span or one word splits nothing.
 fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
     const JOINS: [&str; 20] = [
         "，然后",
@@ -201,6 +202,7 @@ fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
     ];
     let mut in_backtick = false;
     let mut in_double = false;
+    let mut in_single = false;
     for (at, ch) in text.char_indices() {
         match ch {
             '`' => {
@@ -219,14 +221,20 @@ fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
                 in_double = false;
                 continue;
             }
+            // A single quotation mark around a word encloses punctuation the
+            // author is talking about, not a boundary between instructions.
+            '\'' => {
+                in_single = !in_single;
+                continue;
+            }
             _ => {}
         }
-        if in_backtick || in_double {
+        if in_backtick || in_double || in_single {
             continue;
         }
-        if ch == ';' || ch == '；' {
-            return Some((at, ch.len_utf8()));
-        }
+        // A join carries punctuation of its own, so it is matched before the
+        // bare mark it starts with: `；然后` is cut whole instead of leaving
+        // `然后` at the head of the next row.
         let tail = &text[at..];
         for join in JOINS {
             if tail.starts_with(join) {
@@ -238,6 +246,26 @@ fn first_separator(text: &str, lowered: &str) -> Option<(usize, usize)> {
             if tail.starts_with(join) {
                 return Some((at, join.len()));
             }
+        }
+        if ch == ';' || ch == '；' {
+            // An ASCII mark glued to ASCII word characters on both sides
+            // (`a;b`, `foo;bar`, `src/a;b`) is a character of one token --
+            // code, a flag, a path -- rather than a boundary between two
+            // clauses. Chinese is written without spaces, so `；` splits
+            // whatever stands next to it.
+            let word = |c: Option<char>| {
+                c.is_some_and(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\')
+                })
+            };
+            if ch == ';' {
+                let before = text[..at].chars().next_back();
+                let after = text[at + ch.len_utf8()..].chars().next();
+                if word(before) && word(after) {
+                    continue;
+                }
+            }
+            return Some((at, ch.len_utf8()));
         }
     }
     None
@@ -426,6 +454,38 @@ mod tests {
         assert_eq!(
             split_tasks("修 oneshot bug；深挖 Windows 问题"),
             vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+    }
+
+    #[test]
+    fn a_semicolon_join_cuts_the_joining_word_with_it() {
+        // The join is one separator: the word that made it a join does not
+        // head the row that follows.
+        assert_eq!(
+            split_tasks("修 oneshot bug；然后深挖 Windows 问题"),
+            vec!["修 oneshot bug", "深挖 Windows 问题"]
+        );
+        assert_eq!(
+            split_tasks("修 oneshot bug；另外看看 view.rs"),
+            vec!["修 oneshot bug", "看看 view.rs"]
+        );
+    }
+
+    #[test]
+    fn a_mark_inside_a_word_or_a_quotation_splits_nothing() {
+        // A mark inside a token or a quotation the author is talking about is
+        // a character of the draft rather than a boundary between two tasks.
+        assert_eq!(
+            split_tasks("在 tools.rs 里 grep -n 'foo;bar' 看看"),
+            vec!["在 tools.rs 里 grep -n 'foo;bar' 看看"]
+        );
+        assert_eq!(
+            split_tasks("跑一下 grep -n \"a;b\" src/main.rs"),
+            vec!["跑一下 grep -n \"a;b\" src/main.rs"]
+        );
+        assert_eq!(
+            split_tasks("为什么 `let a = 1; let b = 2;` 是两条语句"),
+            vec!["为什么 `let a = 1; let b = 2;` 是两条语句"]
         );
     }
 

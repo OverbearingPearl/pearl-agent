@@ -5202,6 +5202,41 @@ fn a_semicolon_typed_then_deleted_lands_the_draft_as_one_row() {
 }
 
 #[rstest]
+fn a_draft_that_would_split_says_so_while_it_is_typed() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "修 oneshot bug");
+
+    // One instruction is one row: nothing to say about a split.
+    let quiet = screen(&app, 100, 24);
+    assert!(
+        !quiet.contains("rows --"),
+        "a single task claimed a split:\n{quiet}"
+    );
+
+    // The author's own `；` is acted on, and the surface says how many rows
+    // before Enter rather than after the rows are in the queue.
+    type_text(&mut app, "；深挖 Windows 问题");
+    let drawn = screen(&app, 100, 24);
+    assert!(
+        drawn.contains("2 rows -- ⏎ splits"),
+        "the draft did not name the rows it would make:\n{drawn}"
+    );
+
+    // A split read off the draft's shape asks first, and the hint says so.
+    let mut shaped = App::new(default_queue());
+    shaped.mode = Mode::Input(Input::new(
+        InputKind::Append,
+        "请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题",
+    ));
+    let drawn = screen(&shaped, 100, 24);
+    assert!(
+        drawn.contains("2 rows -- ⏎ asks first"),
+        "a shape-read split did not say it would ask:\n{drawn}"
+    );
+}
+
+#[rstest]
 fn a_single_command_stays_one_row() {
     let mut app = App::new(default_queue());
     app.handle_key(key(KeyCode::Char('a')));
