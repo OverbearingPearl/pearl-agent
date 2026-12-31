@@ -1226,8 +1226,10 @@ $... | N.N min elapsed`. It is saved in the transcript, and the final turn's
 line is not sent again. The loop retries transport failures before the first
 delta with 500/1000/2000/4000/8000/16000/32000 ms backoff — seven retries and
 63.5 s in all (ADR 233) — and an empty reply after 200 ms, failing after three
-empties. Every retry is named in a notice, so a row bridged by one reads
-differently from a row that never stumbled.
+empties. A wire that breaks *after* the first delta is asked again once, after
+500 ms, and the round the break lost is billed at the loop's own prompt estimate
+with no answer counted (ADR 245). Every retry is named in a notice, so a row
+bridged by one reads differently from a row that never stumbled.
 
 The normal prompt also carries FreeHand's progress-update paragraph: one short
 sentence before the first tool call and at key findings, direction changes and

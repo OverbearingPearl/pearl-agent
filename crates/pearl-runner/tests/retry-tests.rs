@@ -265,3 +265,125 @@ async fn given_a_lost_socket_when_a_row_is_retried_then_it_goes_on_with_its_own_
         "a fresh-attempt note was put in front of a row that went on: {carried:?}"
     );
 }
+
+/// A provider that starts answering, loses the wire in the middle of the
+/// answer, and answers on the next request. `breaks` says how many requests
+/// break after their first delta; the ones after it answer whole.
+struct BreaksMidAnswer {
+    breaks: usize,
+    calls: AtomicUsize,
+}
+
+impl Provider for BreaksMidAnswer {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n < self.breaks {
+            on_delta(pearl_provider::Delta::Text(String::from("half an answer")));
+            return Err(ProviderError::Transport(String::from(
+                "error decoding response body",
+            )));
+        }
+        Ok(Completion::text("the whole answer", "mock"))
+    }
+}
+
+#[tokio::test]
+async fn given_an_answer_cut_mid_stream_when_the_row_asks_then_it_asks_again_once_and_the_answer_lands()
+ {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("midstream.jsonl")).unwrap();
+    let provider = BreaksMidAnswer {
+        breaks: 1,
+        calls: AtomicUsize::new(0),
+    };
+    let mut runner = Runner::new(Queue::new(), provider, store, "mock").with_retry_delays([0, 0]);
+    let (id, _) = runner.queue.append("answer it");
+
+    runner.run().await.unwrap();
+
+    let row = runner.queue.get(id).unwrap();
+    assert_eq!(
+        row.state,
+        NodeState::Done,
+        "a wire that broke after the first delta failed the row instead of being asked again"
+    );
+    assert_eq!(
+        runner.provider().calls.load(Ordering::SeqCst),
+        2,
+        "the loop did not ask exactly once more after the break"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("the stream broke after the answer had started")),
+        "the report did not say the answer was asked again after it started: {:?}",
+        row.notices
+    );
+    assert!(
+        row.notices
+            .iter()
+            .all(|notice| !notice.contains("asking again, retry")),
+        "a break after the first delta took the whole pre-delta ladder: {:?}",
+        row.notices
+    );
+    let lost = row
+        .bills
+        .iter()
+        .find(|bill| bill.note.contains("cut mid-stream"))
+        .expect("the round the break lost left no bill");
+    assert!(
+        lost.cost.up > 0,
+        "the lost round's prompt was not counted at the loop's estimate: {:?}",
+        lost.cost
+    );
+    assert_eq!(
+        lost.cost.down, 0,
+        "the lost round counted an answer the endpoint never finished"
+    );
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "the row billed anything but the lost round and the one that answered"
+    );
+}
+
+#[tokio::test]
+async fn given_two_answers_cut_mid_stream_when_the_row_asks_then_it_asks_again_only_once_and_fails()
+{
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("twice.jsonl")).unwrap();
+    let provider = BreaksMidAnswer {
+        breaks: 2,
+        calls: AtomicUsize::new(0),
+    };
+    let mut runner = Runner::new(Queue::new(), provider, store, "mock").with_retry_delays([0, 0]);
+    let (id, _) = runner.queue.append("answer it");
+
+    runner.run().await.unwrap();
+
+    let row = runner.queue.get(id).unwrap();
+    assert_eq!(
+        row.state,
+        NodeState::Failed,
+        "two breaks in a row settled as anything but failed"
+    );
+    assert_eq!(
+        runner.provider().calls.load(Ordering::SeqCst),
+        2,
+        "the loop did not stop after one extra request past the first delta"
+    );
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "both lost rounds did not reach the bill"
+    );
+    assert_eq!(
+        row.fail_kind,
+        Some(pearl_core::FailKind::Environment),
+        "a broken wire was recorded as the task's own failure, so R would start the rest of the row over"
+    );
+}

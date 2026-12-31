@@ -9,7 +9,7 @@
 //! is revertible from the log. The model is chosen per request; the queue is
 //! the subject the loop serves.
 
-use crate::replay::{collapsed, image_parts, with_missing};
+use crate::replay::{collapsed, image_parts, request_images, with_missing};
 pub use crate::replay::{replay, replay_owned};
 use crate::tools::ToolRegistry;
 use pearl_context::{CacheWatch, ContextBudget, Meter};
@@ -717,17 +717,23 @@ impl<P: Provider + Sync> Runner<P> {
     /// before giving the row up. A single lost socket used to fail a row that
     /// had already spent sixty-five rounds building its conversation.
     ///
-    /// Retries stop at the first content delta: a second request after the
-    /// endpoint has already started answering would be billed twice for the
-    /// same round, so a failure from that point ends the round instead.
+    /// Before the first content delta the whole ladder waits a minute out
+    /// (ADR 233). After it, one broken wire is re-asked once and no more: the
+    /// second request is byte for byte the one that went out, so the only
+    /// thing the break costs beyond the wait is a prompt a person pressing `R`
+    /// would have paid for anyway. The round the break lost is billed before
+    /// that second request goes out, so the log carries the money it spent
+    /// (ADR 245). A refusal the endpoint meant is still never re-asked.
     pub(crate) async fn ask_with_retry(
-        &self,
+        &mut self,
         id: NodeId,
         request: &CompletionRequest,
     ) -> Result<(Completion, Option<StreamTiming>, Option<String>), ProviderError> {
         let mut attempt = 0usize;
+        let mut mid_stream = false;
         loop {
             let mut first_seen = false;
+            let started = std::time::Instant::now();
             let result = self
                 .ask_stream(request, |at| {
                     first_seen = true;
@@ -736,11 +742,10 @@ impl<P: Provider + Sync> Runner<P> {
                 .await;
             match result {
                 Ok(answer) => return Ok(answer),
-                Err(error)
-                    if !first_seen
-                        && attempt < self.retry_delays_ms.len()
-                        && retryable_provider_error(&error) =>
-                {
+                Err(error) if !first_seen => {
+                    if attempt >= self.retry_delays_ms.len() || !retryable_provider_error(&error) {
+                        return Err(error);
+                    }
                     let wait = self.retry_delays_ms[attempt];
                     let short: String = error.to_string().chars().take(120).collect();
                     let said = format!(
@@ -759,7 +764,30 @@ impl<P: Provider + Sync> Runner<P> {
                     tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
                     attempt += 1;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    // The endpoint had started answering, so its prompt was
+                    // paid for whatever came of the rest of it: the round is
+                    // on the bill whether or not another request follows.
+                    self.bill_lost_round(id, request, started.elapsed().as_millis() as u64);
+                    let wait = self.retry_delays_ms.first().copied();
+                    match wait {
+                        Some(wait) if !mid_stream && retryable_broken_stream(&error) => {
+                            mid_stream = true;
+                            let short: String = error.to_string().chars().take(120).collect();
+                            let said = format!(
+                                "the stream broke after the answer had started ({short}): asking again once in {wait}ms; the round it lost is on the bill"
+                            );
+                            let _ = self.queue.note(id, said.clone());
+                            let _ = self.queue.notice(id, 0, said);
+                            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                            // The clock the next answer is measured against is
+                            // the request that will carry it, not the one the
+                            // wire dropped.
+                            self.queue.round_began(id, std::time::Instant::now());
+                        }
+                        _ => return Err(error),
+                    }
+                }
             }
         }
     }
@@ -814,6 +842,45 @@ impl<P: Provider + Sync> Runner<P> {
         });
         let trail = (!thinking.is_empty()).then_some(thinking);
         Ok((completion, timing, trail))
+    }
+
+    /// Put a request the wire cut in half on the row's bill.
+    ///
+    /// The endpoint had answered and started streaming, so that round's prompt
+    /// was paid for whether or not a word of the answer survived. Until this it
+    /// left no line anywhere: the loop only billed a round it held a
+    /// `Completion` for, so a break mid-answer read as a round that cost
+    /// nothing, and the money was invisible in the log, the window's ledger and
+    /// the oneshot ceilings alike.
+    ///
+    /// The provider's own count arrives in the last chunk, which is the chunk
+    /// the break took. The prompt is therefore the loop's own estimate and the
+    /// partial answer is not counted at all; the note says so, so the bill is
+    /// not read as an invoice beside its neighbours. The meter is deliberately
+    /// not taught from this figure: a sample this round made up would move
+    /// every later estimate, and the fill and cache readings belong to answers
+    /// the endpoint reported.
+    pub(crate) fn bill_lost_round(&mut self, id: NodeId, request: &CompletionRequest, ms: u64) {
+        let estimate = wire_total(&request.messages, &self.meter);
+        let cost =
+            pearl_cost::Cost::round_with_images(estimate, 0, request_images(&request.messages), ms);
+        let at = stamped_now();
+        let house = self.row_house();
+        let bill = pearl_cost::Bill::reading(cost, estimate, LOST_ROUND_NOTE)
+            .at(at)
+            .model(request.model.clone());
+        let bill = if house.is_empty() {
+            bill
+        } else {
+            bill.house(house.clone())
+        };
+        self.queue.charge(id, bill);
+        if house.is_empty() {
+            self.gauge.charge_at(cost, at);
+        } else {
+            self.gauge
+                .charge_for_model(cost, at, house, request.model.clone());
+        }
     }
 
     /// Teach the meter what the request actually cost, so the next estimate is
@@ -2189,6 +2256,29 @@ fn answer_note(content: &str) -> String {
     match content.lines().map(str::trim).find(|line| !line.is_empty()) {
         Some(first) => format!("answer {}", pearl_core::one_line(first)),
         None => String::from("answer"),
+    }
+}
+
+/// What the bill of a request the wire cut in half says it is. The endpoint
+/// never reported its own count, so the prompt line is the loop's estimate and
+/// the partial answer is missing from the down line: the note is what keeps
+/// that bill from being read as an invoice.
+pub(crate) const LOST_ROUND_NOTE: &str =
+    "answer cut mid-stream: prompt counted at the loop's estimate, partial answer not counted";
+
+/// Whether a failure the endpoint had already started answering by is worth one
+/// more request. The prompt is paid for either way, so the choice is between
+/// re-asking the same request at once and failing the row -- and `R` on a
+/// failed row re-asks the same request anyway (ADR 237), at the price of a
+/// person noticing it first. A broken wire is the one case that is worth it; a
+/// decode failure or a refusal is the endpoint's answer and would only come
+/// back the same.
+pub(crate) fn retryable_broken_stream(error: &ProviderError) -> bool {
+    match error {
+        ProviderError::Transport(_) => true,
+        ProviderError::EmptyResponse | ProviderError::Refused { .. } | ProviderError::Decode(_) => {
+            false
+        }
     }
 }
 

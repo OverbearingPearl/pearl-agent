@@ -4,7 +4,8 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted.
+Accepted. Amended by [245](0245-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md)
+on the failure after the first delta.
 
 ## Context
 
@@ -58,7 +59,9 @@ the short backoff was the only part of the patience that did not match it.
 - Every retry is written both to the live `activity` line and to a durable
   `notice`, so the report keeps the retry after the row settles.
 - Retry conditions are unchanged: before the first delta, and only when
-  `retryable_provider_error` says so (ADR 123, ADR 125).
+  `retryable_provider_error` says so (ADR 123, ADR 125). Amended 2026-12-31 by
+  [245](0245-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md): a
+  broken wire after the first delta is asked again once, outside this ladder.
 
 `docs/architecture.md` now names the new ladder.
 
