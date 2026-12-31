@@ -32,14 +32,18 @@ impl App {
         let typing = matches!(&self.mode, Mode::Input(input) if input.focused);
         if !typing {
             key = super::ime(key);
-            // A fast wheel can split a mouse escape mid-sequence and leave
-            // its tail (`M`, `m`, `d`, `?`, `;`) to be read as a key. Within
-            // one breath of a mouse event, a bare letter is that tail and not
-            // a keypress, so it changes nothing and is not counted.
-            if self.mouse_leftover(&key) {
-                self.abandon_chord();
-                return;
-            }
+        }
+        // A fast wheel or a drag can split a mouse escape mid-sequence and
+        // leave its tail (`M`, `m`, `d`, `?`, `;`) to be read as a key. Within
+        // one breath of a mouse event, a bare letter is that tail and not a
+        // keypress, so it changes nothing and is not counted -- and that holds
+        // in a focused draft, where a release's own `m` would otherwise be
+        // typed into the words being selected.
+        if self.mouse_leftover(&key) {
+            self.abandon_chord();
+            return;
+        }
+        if !typing {
             let counted = named(key);
             *self.usage.entry(counted).or_insert(0) += 1;
         }

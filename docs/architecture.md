@@ -259,7 +259,12 @@ in the report (`scroll_report`). A single-pane surface routes the whole body to
 that pane; a split routes by rectangle and leaves the other pane alone. A click
 is not a wheel and moves nothing — there is no click-to-focus. Mouse capture is
 enabled with the surface and popped on every way out, including a panic, so a
-shell never inherits it.
+shell never inherits it. A mouse escape can arrive in two reads and leave its
+last byte (`M`, `m`, `d`, `?`, `;`) as a bare key; within a breath of a mouse
+event that byte is the sequence's tail and not a keypress, in a focused draft
+as anywhere else. A selection made with the terminal's drag bypass stays on the
+glass because nothing is typed into the draft under it, so no frame rewrites
+the rows the terminal is holding.
 
 A key that does not apply is refused by the queue, and the surface shows the
 reason on a line above the keys: `pause: this task is done, needs queued or
