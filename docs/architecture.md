@@ -228,8 +228,10 @@ has visited). When every member has settled, that origin line opens one
 continuation row that reviews their answers (ADRs 192, 199). The continuation
 is one-shot and never auto-routes by title; a dispatch batch member never opens
 a row: the continuation owns the review (ADR 189), and a dispatch that names a
-line the chain has already visited is a structural no-op (ADR 201). The
-continuation's
+line the chain has already visited is a structural no-op (ADR 201). A fan-out
+copies the parent's whole text into every child, so each cross-line child reads
+one note naming the line it owns before its own words, and a draft that reaches
+past its tree is reported rather than attempted (ADR 238). The continuation's
 view carries each batch member's own row, not the history of the line the
 member stood on, and its title names the boundary: it commits the pointers on
 its own line and does not write inside another line (ADR 194). Merge rows stay

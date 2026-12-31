@@ -129,6 +129,22 @@ pub(crate) fn normal_ground(
     out
 }
 
+/// The note a row carries when a dispatch fanned one draft onto several
+/// lines: the child's text is the whole draft, so it is told which line it is
+/// the row for and that the rest belongs to its siblings. It is a fact about
+/// how the text was copied, not an instruction to guess at ownership: the
+/// runner already named the lines, so the model only has to stay inside its
+/// own tree and say when the draft reaches past it.
+pub(crate) fn split_child_note(line: &str) -> String {
+    format!(
+        "This row owns line:{line}. The task text below is the whole original draft, \
+         copied to every line the draft names; the parts about other lines belong to \
+         their own rows. Do the work that belongs to this row's tree; if the draft \
+         asks for work this row cannot write, report it instead of trying. \
+         Constraints that apply to the whole draft still apply here."
+    )
+}
+
 /// The oneshot system template, currently copied from mini-swe-agent.
 pub(crate) const ONESHOT_SYSTEM: &str =
     "You are a helpful assistant that can interact with a computer.";
@@ -400,6 +416,10 @@ mod tests {
                 NORMAL_TOOLS,
             ),
             include_str!("../tests/golden/normal-ground-openai.txt")
+        );
+        assert_eq!(
+            split_child_note("tokenizer"),
+            include_str!("../tests/golden/split-child-note.txt")
         );
         assert_eq!(
             ONESHOT_SYSTEM,

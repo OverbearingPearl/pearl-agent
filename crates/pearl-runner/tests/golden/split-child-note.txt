@@ -1,0 +1,1 @@
+This row owns line:tokenizer. The task text below is the whole original draft, copied to every line the draft names; the parts about other lines belong to their own rows. Do the work that belongs to this row's tree; if the draft asks for work this row cannot write, report it instead of trying. Constraints that apply to the whole draft still apply here.
