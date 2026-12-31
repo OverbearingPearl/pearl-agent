@@ -109,6 +109,15 @@ fn continuation_title(base: &str, lines: &[String]) -> String {
     }
 }
 
+/// Whether a row is at work: running, or stopped on a question it is waiting
+/// for the human to answer. A row in `AwaitingInput` still holds its lane and
+/// its line -- the runner waits on the row, so nothing else on that line runs
+/// until the answer comes -- and the queue view reads it that way, matching
+/// the runner's own `halted` test read the other way round.
+fn at_work(node: &Node) -> bool {
+    matches!(node.state, NodeState::Running | NodeState::AwaitingInput)
+}
+
 /// How many changed paths a row keeps for its report.
 const KEPT_CHANGED_PATHS: usize = 8;
 
@@ -384,7 +393,9 @@ pub enum RowsShown {
     All,
     /// Lines that hold at least one row, plus the default and cursor lines.
     NonEmpty,
-    /// Lines with a row running right now, plus the default and cursor lines.
+    /// Lines with a row at work -- running, or stopped on a question it is
+    /// waiting for the human to answer, which still holds its lane and line --
+    /// plus the default and cursor lines.
     Running,
 }
 
@@ -4171,7 +4182,7 @@ impl Tree {
             RowsShown::All => true,
             _ if self.is_pinned_line(line) => true,
             RowsShown::NonEmpty => self.line_has(line, |_| true),
-            RowsShown::Running => self.line_has(line, |node| node.state == NodeState::Running),
+            RowsShown::Running => self.line_has(line, at_work),
         }
     }
 
@@ -4190,11 +4201,7 @@ impl Tree {
                 continue;
             };
             has_rows[at] = true;
-            if self
-                .nodes
-                .get(&id)
-                .is_some_and(|node| node.state == NodeState::Running)
-            {
+            if self.nodes.get(&id).is_some_and(at_work) {
                 running[at] = true;
             }
         }

@@ -1715,6 +1715,43 @@ fn given_a_running_line_and_a_quiet_line_when_focus_is_read_then_shown_tracks_th
 }
 
 #[rstest]
+fn given_a_line_waiting_on_a_question_when_the_running_scope_is_read_then_its_line_stays() {
+    let q = Queue::new();
+    let (on_default, _) = q.append("quiet work");
+    let other_line = q.add_line(Line::new(
+        "other",
+        "/r",
+        "/r-other",
+        "pearl/other",
+        "",
+        true,
+    ));
+    let (asking, _) = q
+        .place(Request::task("work").with_line(other_line), Position::Last)
+        .unwrap();
+    q.start(asking).unwrap();
+    q.ask(asking, "which file?").unwrap();
+    assert_eq!(
+        q.get(asking).unwrap().state,
+        NodeState::AwaitingInput,
+        "the row did not stop on its question"
+    );
+    // The cursor rests on the default line, so the question's line is pinned
+    // by nothing and has to qualify on its own.
+    q.focus_on(on_default).unwrap();
+
+    let shown = q.shown_ids(RowsShown::Running);
+    assert!(
+        shown.contains(&asking),
+        "the row waiting for an answer fell out of the running scope"
+    );
+    assert!(
+        q.shown_lines(RowsShown::Running).contains(&other_line),
+        "the line of a row waiting for an answer left the running scope"
+    );
+}
+
+#[rstest]
 fn given_a_two_row_queue_when_focus_steps_clamp_then_the_list_revision_stays_put() {
     let mut q = Queue::new();
     let (first, _) = q.append("one");

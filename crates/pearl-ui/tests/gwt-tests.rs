@@ -416,6 +416,37 @@ gwt! {
 }
 
 gwt! {
+    given "a line holds a row stopped on a question and the cursor is elsewhere"
+    when "the user switches to the running-lines view"
+    then "the line with the question stays, beside the waiting row" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let other = queue.add_line(Line::new("tokenizer", "/work/rust/vendored/tks", "/work/rust/vendored/tks", "pearl/tokenizer", "abc", true));
+        let (quiet, _) = queue.place(Request::task("default work").with_line(queue.default_line()), Position::Last).unwrap();
+        let (asking, _) = queue.place(Request::task("tokenizer work").with_line(other), Position::Last).unwrap();
+        queue.start(asking).unwrap();
+        queue.ask(asking, "which file?").unwrap();
+        queue.focus_on(quiet).unwrap();
+        let mut app = App::new(queue).with_line_repos(vec![
+            ("rust".into(), "/work/rust".into()),
+            ("tokenizer".into(), "/work/rust/vendored/tks".into()),
+        ]);
+        app.handle_key(key(KeyCode::Tab));
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.line_view.as_str(), "running lines");
+        let drawn = screen(&app, 140, 30);
+        assert!(
+            drawn.contains("⑂ line:tokenizer"),
+            "the line holding the question fell out of the running view:\n{drawn}"
+        );
+        assert!(
+            drawn.contains("tokenizer work") && drawn.contains("which file?"),
+            "the row waiting for an answer lost its question in the running view:\n{drawn}"
+        );
+    }
+}
+
+gwt! {
     given "a human on the queue's rule wondering how the list was narrowed"
     when "they look along the rule's hint, beside the keys that move the queue"
     then "the key that cycles the view is printed there, and stays after a cycle" {

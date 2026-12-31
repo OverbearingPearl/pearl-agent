@@ -7,7 +7,10 @@ Date: 2026-12-31
 Accepted. Amends
 [236](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md):
 the dispatch question now blocks the row it was asked on, and a question
-never outlives the row that carried it.
+never outlives the row that carried it. Amended by
+[245](0245-keep-the-line-of-a-row-waiting-on-an-answer-in-the-running-view.md):
+a row stopped on a question is at work, so its line stays in the `running
+lines` view.
 
 ## Context
 

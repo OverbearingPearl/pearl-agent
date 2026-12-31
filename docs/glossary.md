@@ -295,7 +295,9 @@ model / effort items cycled with `m` / `e`. Opening a picker with uppercase
 
 Which line groups the queue shows: `all lines` shows every line's group on one
 screen; `non-empty lines` shows groups that hold at least one row; `running
-lines` shows groups with a running row. `Tab` cycles all three and the footer
+lines` shows groups with a row at work -- running, or stopped on a question it
+is waiting for the human to answer, because a row on `ask` still holds its line
+and its lane. `Tab` cycles all three and the footer
 names the current view. The default line and the cursor's line are pinned in
 every view, so the focused row never disappears under the cursor.
 

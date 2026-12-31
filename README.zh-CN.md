@@ -49,7 +49,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 每一条**线**有 2 个必备元数据——git 仓库根目录和分支——以及 1 个可选的 linked worktree：没有 worktree 的叫 **baseline**，行在该仓库自己的 checkout 中运行并直接提交到它的分支，不会请求合并；有 worktree 的叫 **workline**，行在那个 linked worktree 中运行，提交的工作会合并回同一仓库的 baseline。仓库根目录等于 Pearl 启动目录的线是 **default line**（没有 worktree 时为 default baseline，从它 fork 出的 workline 为 default workline）；superproject 中其他线都是 **submodule line**，无论嵌套多深、目录是否在 superproject 内。同一线上的行按顺序执行，多条线并行执行（默认同时两条，用 `N` 或 `: lanes <n>` 调节实时上限）。
 一行结束时只提交这一行实际改过的路径：不会带走你 checkout 里原有的
 未提交改动，也不会提交 submodule 指针；合并、变基和清理 worktree 交给 git。
-命名严格区分：`line:rust` 是线名（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path` 是 linked worktree。启动时用 git 自己的 `.gitmodules` 递归发现 submodule（含嵌套和目录在 superproject 外的 submodule），并为每个 submodule 登记一条无 worktree 的 baseline，分支取它当前 checkout 的分支；派发沿仓库层级进行：一条线只会派发到自己仓库的 submodule baseline（superproject baseline 或 workline 可派发到它的 submodule baseline，submodule baseline 只能派发到自己的嵌套 submodule baseline），兄弟 submodule baseline 之间不互相派发，目标永远是 baseline；界面上有人时先问再派发——行会停下来并列出它将去往的每一条线，问题还挂着时这条线上不会有别的行开跑，只有 `y` 才搬动或扇出；按草稿自身形状读出的拆行会先开一张卡片列出要拆成的行，只有 `Enter` 才落地（ADR 236、244）；扇出到其他线的子行拿到的是整份草稿，所以它在自己的原话之前会先读到一条注记，说明自己属于哪条线（ADR 238）；这些 submodule 行都结束后，发起派发的那条线会自动开一行 continuation 汇总它们的答案；该 continuation 是一次性的，不会按标题再次自动路由。光标可以在线头与任务行之间自由移动，`a` 永远落在光标所在的线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
+命名严格区分：`line:rust` 是线名（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path` 是 linked worktree。启动时用 git 自己的 `.gitmodules` 递归发现 submodule（含嵌套和目录在 superproject 外的 submodule），并为每个 submodule 登记一条无 worktree 的 baseline，分支取它当前 checkout 的分支；派发沿仓库层级进行：一条线只会派发到自己仓库的 submodule baseline（superproject baseline 或 workline 可派发到它的 submodule baseline，submodule baseline 只能派发到自己的嵌套 submodule baseline），兄弟 submodule baseline 之间不互相派发，目标永远是 baseline；界面上有人时先问再派发——行会停下来并列出它将去往的每一条线，问题还挂着时这条线上不会有别的行开跑，只有 `y` 才搬动或扇出；按草稿自身形状读出的拆行会先开一张卡片列出要拆成的行，只有 `Enter` 才落地（ADR 236、244）；扇出到其他线的子行拿到的是整份草稿，所以它在自己的原话之前会先读到一条注记，说明自己属于哪条线（ADR 238）；这些 submodule 行都结束后，发起派发的那条线会自动开一行 continuation 汇总它们的答案；该 continuation 是一次性的，不会按标题再次自动路由。光标可以在线头与任务行之间自由移动，`a` 永远落在光标所在的线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有任务在工作的线（正在运行，或在等人类回答问题）之间循环，默认线与光标所在线始终常驻。
 
 按 `l` 打开线选择器（显示归属、状态计数、仓库根或 worktree、分支、行数、分类标签、首个问题与 `git merge` 提示）：
 `⏎` 把光标移到该线行首，新任务随之归入该线；`m` 把当前行移动到该线；`c` 复制为待发副本；`L` 从该线 fork 编号
@@ -60,7 +60,7 @@ superproject 的 workline 还会把树内 submodule 从主 checkout 的本地子
 
 - `a`：在光标所在的工作线添加普通任务（光标停在任务行上时插在该行之后；停在行首时归入该线），现阶段由 FreeHand 循环运行；`i` 插到列表最前（同样是普通任务行）；`o` 打开 oneshot 选择器（模型、推理强度，以及按真实数值输入的轮数、上行 fresh token（不含 cache）与费用上限——只有知道费用单位时才显示费用上限；默认均为 `∞`），选完再写任务，现阶段由 mini-swe-agent 循环在本行内完成。
 - 普通任务行现阶段沿用 FreeHand：FreeHand 的系统提示词（写明实际工具清单与有界检索引导，运行时段落放在末尾以便复用前缀缓存）、可编辑的 `.pearl-sessions/line-<line>/transcript.json`、bash 与 PEARL 产品工具、每轮末尾的 `[harness]` 状态行，模型不调用工具即结束。oneshot 行现阶段沿用 mini-swe-agent：只暴露 `bash` 工具、JSON observation、格式错误重试与 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` 哨兵；它只在本行内完成，除回 baseline 的 merge 外不派发、不开新行，只受输入的轮数、fresh token 与费用上限约束。上下文窗口是模型事实而不是设置：从模型 id 解析，配有模型家族/house 回退，并从真实 overflow 报错中学习；压缩线固定为窗口的 90% 与 `window - 20,000` 安全余量中较早者，触线即告警并用模型生成的摘要替换旧历史、保留最新工作。状态栏固定显示该窗口与当前填充，不提供任何调整入口。
-- `Tab`：在主界面循环切换全部线、非空线和有运行任务的线（默认线与光标所在线常驻）；正在写草稿时按 `Tab` 把草稿放下，按 `Enter` 回到草稿，草稿放下期间 `Tab` 仍可切换队列视图。
+- `Tab`：在主界面循环切换全部线、非空线和有任务在工作的线（正在运行，或在等人类回答问题；默认线与光标所在线常驻）；正在写草稿时按 `Tab` 把草稿放下，按 `Enter` 回到草稿，草稿放下期间 `Tab` 仍可切换队列视图。
 - `l`：打开工作线选择器（`Enter` 把光标移到该线行首，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新线）；`L`：一键 fork 编号兄弟线。
 - `␠`（空格）：开始或暂停光标这一条任务。
 - `!`：让所有停下来的行继续：暂停的行和等待回答的行恢复；你新写还没开始的

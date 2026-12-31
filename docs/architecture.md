@@ -914,8 +914,9 @@ because the moment the answer lands is the moment there is something to read,
 and only a row that stopped without one -- a cancel, a failure with no words of
 its own -- hands the cursor to the next row that still has work. A human who
 walked back to a finished task keeps it there: a walk is not a queue move.
-`Tab` cycles the queue through all lines, non-empty lines and lines with a
-running row, keeping the default line and the cursor's line pinned; it parks a
+`Tab` cycles the queue through all lines, non-empty lines and lines with a row
+at work (running, or stopped on a question it is waiting for the human to
+answer), keeping the default line and the cursor's line pinned; it parks a
 focused draft, and `Enter` brings the words back. The list's name
 rides in the rule's title (`view:running lines`) and the key that changes it
 rides in the rule's hint with the keys that move the queue (`Tab view`): the row

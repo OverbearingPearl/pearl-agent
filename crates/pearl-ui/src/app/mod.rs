@@ -553,8 +553,8 @@ const VERBS: &[Verb] = &[
         keys: "Tab|⏎",
         row: None,
         tail: false,
-        en: "when the queue has the keys, cycle the queue through all lines, non-empty lines and lines with a running row; Tab parks a focused draft and Enter brings it back to the words; Esc puts a draft down and a second Esc drops it",
-        zh: "队列持有按键时，在全部线、非空线和有运行任务的线之间循环；Tab 暂存正在编辑的草稿，Enter 把按键交还给草稿继续写；Esc 放下草稿，再按一次丢弃",
+        en: "when the queue has the keys, cycle the queue through all lines, non-empty lines and lines with a row at work (running, or waiting on a question for the human); Tab parks a focused draft and Enter brings it back to the words; Esc puts a draft down and a second Esc drops it",
+        zh: "队列持有按键时，在全部线、非空线和有任务在工作的线（正在运行，或在等人类回答问题）之间循环；Tab 暂存正在编辑的草稿，Enter 把按键交还给草稿继续写；Esc 放下草稿，再按一次丢弃",
     },
     Verb {
         group: "work",
@@ -788,7 +788,8 @@ pub enum LineView {
     All,
     /// Lines that hold at least one row, plus the default and cursor lines.
     NonEmpty,
-    /// Lines with a running row, plus the default and cursor lines.
+    /// Lines with a row at work (running, or waiting on a question for the
+    /// human), plus the default and cursor lines.
     Running,
 }
 

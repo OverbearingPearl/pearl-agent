@@ -2160,6 +2160,42 @@ fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
 }
 
 #[rstest]
+fn a_row_waiting_for_an_answer_keeps_its_line_in_the_running_view() {
+    let (queue, other) = lined_queue();
+    place_task(&queue, "idle work", other);
+    let asking = place_task(&queue, "asks about the file", other);
+    queue.start(asking).unwrap();
+    queue.ask(asking, "which file?").unwrap();
+    // The cursor rests on the default line's row, so nothing pins the line
+    // that holds the question: it must stay because the row is at work.
+    let quiet = place_task(&queue, "quiet work", queue.default_line());
+    let mut app = app_on(queue, quiet);
+
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "running lines");
+
+    let drawn = screen(&app, 140, 30);
+    assert!(
+        drawn.contains("asks about the file"),
+        "the row waiting for an answer vanished from the running view:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("which file?"),
+        "the question itself was not drawn beside its row:\n{drawn}"
+    );
+
+    // Once the answer lands the row runs on, and the line stays.
+    app.queue.answer(asking, "src/lib.rs").unwrap();
+    app.follow();
+    let drawn = screen(&app, 140, 30);
+    assert!(
+        drawn.contains("asks about the file"),
+        "the answered row vanished from the running view:\n{drawn}"
+    );
+}
+
+#[rstest]
 fn running_view_counts_only_shown_rows_and_keeps_the_pinned_report() {
     let (mut app, run, _idle, _other) = two_line_app();
     app.handle_key(key(KeyCode::Tab));

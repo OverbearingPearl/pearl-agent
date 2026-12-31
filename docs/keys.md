@@ -65,7 +65,8 @@ Automatic rules remove most manual line work:
   serial queue, as on any other line. Parallel work is asked for with `L`, or
   with `l` + `L` on the line to fork.
 - `Tab` cycles the queue between all lines, non-empty lines and lines with a
-  running row; the default line and the cursor's line stay pinned in every
+  row at work (running, or waiting on a question for the human); the default
+  line and the cursor's line stay pinned in every
   view. `l` opens the line picker to jump the cursor to a line's header
   (`Enter`), move the focused row (`m`), copy it as a held carrier (`c`) or
   fork the line under the cursor (`L`) and start typing there. Outside the
@@ -158,7 +159,8 @@ explicit message still overrides it. Worktree removal stays conservative.
   that sets the dispatch order, so the phrase and the turn cannot disagree
   (see **wait reason** in `docs/glossary.md`). `Tab` cycles `all lines` (every group on
   one screen), `non-empty lines` (groups holding rows) and `running lines`
-  (groups with a running row), while the default line and the cursor's line
+  (groups with a row at work -- running or waiting on a question), while the
+  default line and the cursor's line
   stay pinned. The footer names the current view. `l` opens the full scrollable
   picker with `[x-y/N]` range, and the `+N more · l list` tail means the rest
   is one keystroke away.

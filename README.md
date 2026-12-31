@@ -75,7 +75,8 @@ pearl-chat "summarize this repo"
   or `: lanes <n>` setting the live cap. The cursor walks line headers and task
   rows alike, and the line under the cursor is where new tasks land; `l` jumps
   straight to a line's header. `Tab` cycles the queue through all lines,
-  non-empty lines and lines with a running row, pinning the default line and
+  non-empty lines and lines with a row at work (running, or waiting on a
+  question for the human), pinning the default line and
   the cursor's line; a focused draft is parked with `Tab` and brought back with
   `Enter`, and while parked `Tab` still cycles the view. `l` opens the line
   picker (`Enter` moves the cursor to a line's header, `m` moves the focused
