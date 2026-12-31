@@ -2025,6 +2025,7 @@ impl<P: Provider + Sync> Runner<P> {
             // no note.
             if self.row_oneshot.is_none()
                 && let Some(sample) = self.language_anchor(id)
+                && crate::prompts::usable_language_sample(&sample)
                 && !pearl_core::one_line(&title).contains(&sample)
             {
                 let note = crate::prompts::language_note(&sample);

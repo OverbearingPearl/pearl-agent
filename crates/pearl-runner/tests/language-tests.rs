@@ -136,9 +136,7 @@ gwt! {
             .find(|said| said.contains("Commit the 2 path(s) row #1 left uncommitted"))
             .expect("the commit row never asked");
         assert!(
-            said.contains(
-                "[harness] The person wrote this work in the language of the words below."
-            ),
+            said.contains("[harness] The person's own words are quoted below."),
             "no language note reached the commit row:\n{said}"
         );
         assert!(
@@ -170,14 +168,40 @@ gwt! {
         let said = words(first);
         assert!(
             said.contains(
-                "Write your reasoning text, your progress updates and your final answer in the \
-                 language of the person's words below"
+                "Write your final answer in the language of the person's words below"
             ),
             "no language clause reached the oneshot row:\n{said}"
+        );
+        assert!(
+            !said.contains("Write your reasoning text"),
+            "the language clause constrained the hidden reasoning:\n{said}"
         );
         assert!(
             said.contains("“修复合并冲突”"),
             "the clause did not quote the person's words:\n{said}"
         );
     }
+}
+
+#[tokio::test]
+async fn given_an_anchor_that_is_only_a_path_then_no_language_note_is_added() {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(&dir, Recording::new());
+    let (work, _) = a.queue.append("crates/pearl-runner/src/flows.rs");
+    let (commit, _) = a
+        .queue
+        .resolve_after(work, "Commit the 1 path(s) row #1 left uncommitted: a.rs")
+        .unwrap();
+    a.queue.commit_of_to(commit, work).unwrap();
+    a.run().await.unwrap();
+    let asked = a.provider().asked.lock().unwrap();
+    let said = asked
+        .iter()
+        .map(words)
+        .find(|said| said.contains("Commit the 1 path(s) row #1 left uncommitted"))
+        .expect("the commit row never asked");
+    assert!(
+        !said.contains("The person's own words are quoted below"),
+        "a path-only anchor added a language note:\n{said}"
+    );
 }

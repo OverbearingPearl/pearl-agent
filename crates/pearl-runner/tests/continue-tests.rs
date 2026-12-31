@@ -10,8 +10,8 @@ use pearl_provider::{
 };
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 const FINISHED: &str = "finished the work.";
@@ -143,6 +143,12 @@ fn runner<P: Provider + Send + Sync + 'static>(dir: &TempDir, provider: P) -> Ru
     Runner::new(Queue::new(), provider, store, "mock")
         .with_settings(Settings::new("mock"))
         .with_tools(dir.path(), Policy::WorkspaceWrite)
+}
+
+/// A runner with a live surface attached, the shape an interactive launch
+/// gives the normal loop: progress updates and silence reminders are on.
+fn live_runner<P: Provider + Send + Sync + 'static>(dir: &TempDir, provider: P) -> Runner<P> {
+    runner(dir, provider).with_surface(Arc::new(|_: &str| Ok(String::new())))
 }
 
 fn place_oneshot<P: Provider + Send + Sync + 'static>(
@@ -404,7 +410,7 @@ fn has_progress_reminder(request: &CompletionRequest) -> bool {
 async fn given_five_silent_tool_rounds_when_the_sixth_request_goes_out_then_it_carries_the_progress_reminder()
  {
     let dir = TempDir::new().unwrap();
-    let mut a = runner(
+    let mut a = live_runner(
         &dir,
         QuietRounds {
             calls: AtomicUsize::new(0),
@@ -432,7 +438,7 @@ async fn given_five_silent_tool_rounds_when_the_sixth_request_goes_out_then_it_c
 async fn given_a_progress_sentence_when_later_rounds_are_silent_then_the_sentence_resets_the_reminder()
  {
     let dir = TempDir::new().unwrap();
-    let mut a = runner(
+    let mut a = live_runner(
         &dir,
         QuietRounds {
             calls: AtomicUsize::new(0),
@@ -540,5 +546,52 @@ async fn given_a_status_bar_effort_when_a_oneshot_row_asks_then_it_sends_only_it
         a.settings().effort(),
         Some(pearl_settings::Effort::High),
         "a oneshot row moved the status bar's effort"
+    );
+}
+
+#[tokio::test]
+async fn given_a_headless_row_when_it_asks_then_no_progress_prompt_or_reminder_is_sent() {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        QuietRounds {
+            calls: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
+            speak_first: false,
+        },
+    );
+    let (id, _) = a.queue.append("work quietly");
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = a.provider().asked.lock().unwrap();
+    let system = &asked[0].messages[0].content;
+    assert!(
+        !system.contains("## Progress updates"),
+        "a headless normal prompt asked for surface progress"
+    );
+    assert!(
+        !asked.iter().any(has_progress_reminder),
+        "a headless row received a progress reminder"
+    );
+}
+
+#[tokio::test]
+async fn given_a_live_surface_when_the_row_asks_then_the_progress_prompt_is_on() {
+    let dir = TempDir::new().unwrap();
+    let mut a = live_runner(
+        &dir,
+        QuietRounds {
+            calls: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
+            speak_first: true,
+        },
+    );
+    let (id, _) = a.queue.append("work with a watcher");
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = a.provider().asked.lock().unwrap();
+    assert!(
+        asked[0].messages[0].content.contains("## Progress updates"),
+        "the interactive normal prompt lost FreeHand's progress updates"
     );
 }

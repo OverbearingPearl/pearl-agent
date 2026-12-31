@@ -43,15 +43,16 @@ pub(crate) fn words_for_tools(
     transcript: &Path,
     dialect: Dialect,
     tools: &[ToolSpec],
+    progress: bool,
 ) -> String {
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-    words_for_names(root, transcript, dialect, &names)
+    words_for_names(root, transcript, dialect, &names, progress)
 }
 
 /// The normal row's system statement, with its two placeholders filled, for
 /// callers that have no tool registry in hand.
 pub fn words_for(root: &Path, transcript: &Path, dialect: Dialect) -> String {
-    words_for_names(root, transcript, dialect, NORMAL_TOOLS)
+    words_for_names(root, transcript, dialect, NORMAL_TOOLS, false)
 }
 
 /// The words a task is born with, on the normal harness. Kept as a small
@@ -62,10 +63,22 @@ pub fn words(root: &Path, policy: Policy, _network: Network) -> String {
     } else {
         NORMAL_TOOLS
     };
-    words_for_names(root, &root.join("transcript.json"), Dialect::OpenAi, tools)
+    words_for_names(
+        root,
+        &root.join("transcript.json"),
+        Dialect::OpenAi,
+        tools,
+        false,
+    )
 }
 
-fn words_for_names(root: &Path, transcript: &Path, dialect: Dialect, tools: &[&str]) -> String {
+fn words_for_names(
+    root: &Path,
+    transcript: &Path,
+    dialect: Dialect,
+    tools: &[&str],
+    progress: bool,
+) -> String {
     let image_part = if dialect == Dialect::Anthropic {
         "an image block"
     } else {
@@ -74,12 +87,13 @@ fn words_for_names(root: &Path, transcript: &Path, dialect: Dialect, tools: &[&s
     // `canonicalize` adds the `\\?\` prefix on Windows; the prompt names the
     // path a person types, not the verbatim one.
     let transcript = pearl_core::paths::display_path(transcript);
-    crate::prompts::normal_ground(
+    crate::prompts::normal_ground_with(
         &instructions(root),
         &skills(root),
         &transcript,
         image_part,
         tools,
+        progress,
     )
 }
 

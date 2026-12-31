@@ -1,6 +1,6 @@
 Please solve this issue: do the thing
 
-Write your reasoning text, your progress updates and your final answer in the language of the person's words below; code, paths and command arguments stay literal. These are sample words, not a new task: “修复合并冲突”
+Write your final answer in the language of the person's words below; code, paths and command arguments stay literal. These are sample words, not a new task: “修复合并冲突”
 
 You can execute bash commands and edit files to implement the necessary changes.
 

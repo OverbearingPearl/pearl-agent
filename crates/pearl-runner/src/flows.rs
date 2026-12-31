@@ -151,7 +151,13 @@ impl<P: Provider + Sync> Runner<P> {
     /// The system prompt for a normal row, frozen when the row starts so the
     /// static prefix stays byte-identical across the row's turns.
     fn normal_system(&self, root: &Path, transcript: &Path, specs: &[ToolSpec]) -> String {
-        ground::words_for_tools(root, transcript, self.settings.dialect(), specs)
+        ground::words_for_tools(
+            root,
+            transcript,
+            self.settings.dialect(),
+            specs,
+            self.surface_read().is_some(),
+        )
     }
 
     /// The context estimate for one request, in the meter's scale.
@@ -464,7 +470,10 @@ impl<P: Provider + Sync> Runner<P> {
         }
         let mut last_written = self.write_transcript(&transcript_path, &messages)?;
         let started = Instant::now();
-        let mut progress = Reminder::new(started);
+        // FreeHand's progress updates are for a person watching the surface;
+        // a headless launch gets neither the paragraph nor silence reminders.
+        let live = self.surface_read().is_some();
+        let mut progress = live.then(|| Reminder::new(started));
         let mut totals = RowTotals::new();
         let mut empty_replies = 0usize;
         let mut overflowed = false;
@@ -490,7 +499,9 @@ impl<P: Provider + Sync> Runner<P> {
                 messages.push(message);
             }
             self.adopt_transcript_edit(id, &transcript_path, &mut messages, &mut last_written);
-            if let Some(note) = progress.note(Instant::now()) {
+            if let Some(progress) = progress.as_mut()
+                && let Some(note) = progress.note(Instant::now())
+            {
                 messages.push(ChatMessage::new(Role::User, note));
                 last_written = self.write_transcript(&transcript_path, &messages)?;
             }
@@ -681,7 +692,9 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
             empty_replies = 0;
-            progress.observe(&completion.content, Instant::now());
+            if let Some(progress) = progress.as_mut() {
+                progress.observe(&completion.content, Instant::now());
+            }
             last_prompt = completion.usage.prompt_tokens;
             totals.add(completion.usage);
             self.bill_round(
@@ -934,7 +947,10 @@ impl<P: Provider + Sync> Runner<P> {
         // mini-swe-agent's template says nothing about which language to write
         // in, so a oneshot row is told whenever the person's words are known --
         // even when they are the row's own task text (ADR 242).
-        let instance = oneshot::instance_prompt(title, self.language_anchor(id).as_deref());
+        let sample = self
+            .language_anchor(id)
+            .filter(|sample| crate::prompts::usable_language_sample(sample));
+        let instance = oneshot::instance_prompt(title, sample.as_deref());
         let mut messages = vec![
             ChatMessage::new(Role::System, system.clone()),
             ChatMessage::new(Role::User, instance),

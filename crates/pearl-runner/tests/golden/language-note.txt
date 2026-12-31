@@ -1,1 +1,1 @@
-[harness] The person wrote this work in the language of the words below. Write your prose, your progress updates and your final answer in that language; code, paths and tool arguments stay literal. These are sample words, not a new task: “修复合并冲突”
+[harness] The person's own words are quoted below. Write your user-visible prose (progress updates and the final answer) in their language; code, paths and tool arguments stay literal. These are sample words, not a new task: “修复合并冲突”

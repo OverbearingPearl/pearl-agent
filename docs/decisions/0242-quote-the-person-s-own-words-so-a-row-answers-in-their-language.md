@@ -7,7 +7,7 @@ Date: 2026-12-31
 Accepted. Amends
 [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md)
 and [215](0215-keep-every-system-prompt-in-one-module-locked-by-golden-tests-and-an-adr.md),
-and restores the answer-language clause
+Amended by [251](0251-keep-progress-updates-interactive-and-language-rules-on-visible-prose.md): the clause now governs user-visible prose only and path-only anchors add no note. Restores the answer-language clause
 [168](0168-say-in-the-ground-which-language-the-answer-speaks.md) put in the
 ground before the port removed it: the prompt bytes and the golden lock move
 with this record.

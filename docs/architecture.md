@@ -1241,15 +1241,18 @@ empties. A wire that breaks *after* the first delta is asked again once, after
 with no answer counted (ADR 247). Every retry is named in a notice, so a row
 bridged by one reads differently from a row that never stumbled.
 
-The normal prompt also carries FreeHand's progress-update paragraph: one short
-sentence before the first tool call and at key findings, direction changes and
-blockers, beside the next tool call. Five consecutive tool replies with no
-prose, or sixty seconds without prose, append one bounded harness reminder to
-the next request (at most three; prose resets both). The prose is logged as the
-assistant message's own content, survives replay, and is drawn under its round
-line in the report without opening the round, in the report's normal ink and
-framed by a `├─ ` rule that closes at the pane's edge (ADR 231, ADR 234).
-Reasoning is still not replayed (ADR 155).
+A normal row with a live surface also carries FreeHand's progress-update
+paragraph: one short sentence before the first tool call and at key findings,
+direction changes and blockers, beside the next tool call. Five consecutive
+tool replies with no prose, or sixty seconds without prose, append one bounded
+harness reminder to the next request (at most three; prose resets both). The
+prose is logged as the assistant message's own content, survives replay, and
+is drawn under its round line in the report without opening the round, in the
+report's normal ink and framed by a `├─ ` rule that closes at the pane's edge
+(ADR 231, ADR 234, ADR 251). A headless launch gets neither the paragraph nor
+reminders. Language rules cover user-visible prose and the final answer only;
+hidden reasoning is left alone, and a path-only anchor does not add a language
+note (ADR 242, ADR 251). Reasoning is still not replayed (ADR 155).
 
 A oneshot row currently sends mini-swe-agent's one-line system message and its rendered
 instance prompt (task, workflow, command rules, uname and the Darwin `sed -i ''`

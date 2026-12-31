@@ -58,8 +58,12 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_the_normal_row_prompt
     ));
     assert!(words.contains("Use read and search to inspect files"));
     assert!(
-        words.contains("## Progress updates"),
-        "the normal prompt does not ask for a progress sentence"
+        words.contains("Write your user-visible prose (progress updates and the final answer)"),
+        "the normal prompt lost the answer-language rule"
+    );
+    assert!(
+        !words.contains("## Progress updates"),
+        "a headless normal prompt asked for surface progress"
     );
     let estimate = pearl_context::estimate_text(&words);
     assert!(estimate < 700, "runtime statement estimate: {estimate}");

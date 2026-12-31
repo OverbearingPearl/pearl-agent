@@ -13,18 +13,13 @@
 pub(crate) const NORMAL_PROMPT_HEAD: &str = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\n";
 
 /// The normal-row prompt tail after the tools line and its guidance.
-pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
+pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where. Write your user-visible prose (progress updates and the final answer) in the language the person writes in; if the harness quotes the person's own words, that is the language to use. Code, paths and tool arguments stay literal.\n";
 
 /// FreeHand's progress-update paragraph, kept static so every row shares the
 /// same cached prefix. It asks for short, user-facing prose beside a tool
-/// call, which is also the only memory the model gets of its own plan on the
-/// next request (ADR 155).
-///
-/// The language rule speaks about prose, not about updates alone: a person
-/// who asks in Chinese reads the answer in Chinese too, and the note the
-/// harness appends (`language_note`) is what names that language for a row
-/// whose own task text is PEARL's English wording (ADR 242).
-pub(crate) const NORMAL_PROGRESS: &str = "\n## Progress updates\nBefore your first tool call, state in one sentence what you are about to do. While working, give short updates at key moments: when you find something, change direction, or hit a blocker. Brief is good; silent is not. One sentence per update is almost always enough.\nWrite your prose, your progress updates and your final answer alike, in the language the person writes in. When the harness gives you a note quoting the person's own words, that is the language to write in; code, paths and tool arguments stay literal either way.\nShare useful findings, decisions and next steps, not your internal deliberation. Group related operations into one update rather than narrating each tool call. Do not invent progress or repeat an update when nothing has changed.\nBefore a lengthy operation, briefly say what you are doing and why. If work remains, include your update with the next tool call in the same response: a reply without a tool call ends your turn. Finish with the result, not a promise to keep working.\n";
+/// call and is put only on a row with a live surface to show it (ADR 251).
+/// It is not a checkpoint and does not ask the model to report a plan back.
+pub(crate) const NORMAL_PROGRESS: &str = "\n## Progress updates\nBefore your first tool call, state in one sentence what you are about to do. While working, give short updates at key moments: when you find something, change direction, or hit a blocker. Brief is good; silent is not. One sentence per update is almost always enough.\nShare useful findings, decisions and next steps, not your internal deliberation. Group related operations into one update rather than narrating each tool call. Do not invent progress or repeat an update when nothing has changed.\nBefore a lengthy operation, briefly say what you are doing and why. If work remains, include your update with the next tool call in the same response: a reply without a tool call ends your turn. Finish with the result, not a promise to keep working.\n";
 
 const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash. Read only the range you need and do not rescan a large file or log with a fresh script.";
 const READ_ONLY_GUIDE: &str =
@@ -46,6 +41,12 @@ const OTHER_GUIDE: &str = "Use the other named tools when they fit the task.";
 /// names the real tool list, the way FreeHand itself rewrites `Tool: bash.`
 /// when it adds `request_user_input`.
 pub(crate) fn normal_prompt(tools: &[&str]) -> String {
+    normal_prompt_with(tools, false)
+}
+
+/// The normal prompt for a row, with FreeHand's progress-update paragraph
+/// only when a live surface can show it (ADR 251).
+pub(crate) fn normal_prompt_with(tools: &[&str], progress: bool) -> String {
     let mut out = String::from(NORMAL_PROMPT_HEAD);
     if tools.is_empty() {
         out.push_str("No tools are available in this launch.\n\n");
@@ -87,7 +88,9 @@ pub(crate) fn normal_prompt(tools: &[&str]) -> String {
         }
     }
     out.push_str(NORMAL_PROMPT_TAIL);
-    out.push_str(NORMAL_PROGRESS);
+    if progress {
+        out.push_str(NORMAL_PROGRESS);
+    }
     out
 }
 
@@ -120,6 +123,7 @@ fn append_block(out: &mut String, block: &str) {
 /// The normal row's full statement: static base, repository instructions,
 /// skills, then the runtime tail. Dynamic bytes come last so the common prefix
 /// stays byte-identical across rows and lines.
+#[cfg(test)]
 pub(crate) fn normal_ground(
     instructions: &str,
     skills: &str,
@@ -127,7 +131,24 @@ pub(crate) fn normal_ground(
     image_part: &str,
     tools: &[&str],
 ) -> String {
-    let mut out = normal_prompt(tools);
+    normal_ground_with(instructions, skills, transcript, image_part, tools, false)
+}
+
+/// The same ground, with the interactive progress paragraph when `progress`
+/// is set.
+pub(crate) fn normal_ground_with(
+    instructions: &str,
+    skills: &str,
+    transcript: &str,
+    image_part: &str,
+    tools: &[&str],
+    progress: bool,
+) -> String {
+    let mut out = if progress {
+        normal_prompt_with(tools, true)
+    } else {
+        normal_prompt(tools)
+    };
     append_block(&mut out, instructions);
     append_block(&mut out, skills);
     append_block(&mut out, &normal_runtime(transcript, image_part));
@@ -143,11 +164,27 @@ pub(crate) fn normal_ground(
 /// of the script still reads it off the words.
 pub(crate) fn language_note(sample: &str) -> String {
     format!(
-        "[harness] The person wrote this work in the language of the words below. \
-         Write your prose, your progress updates and your final answer in that \
+        "[harness] The person's own words are quoted below. Write your \
+         user-visible prose (progress updates and the final answer) in their \
          language; code, paths and tool arguments stay literal. These are sample \
          words, not a new task: “{sample}”"
     )
+}
+
+/// Whether an anchor is prose enough to name a language. A row quoting only
+/// a path or an identifier says nothing about the language the person writes
+/// in, and a note for it would contradict the row's own words.
+pub(crate) fn usable_language_sample(sample: &str) -> bool {
+    let sample = sample.trim();
+    if sample.chars().filter(|c| c.is_alphabetic()).count() < 2 {
+        return false;
+    }
+    // A non-ASCII letter (CJK, accented Latin, ...) is already a language
+    // signal; a pure-ASCII sample needs to look like words, not one path.
+    if sample.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        return true;
+    }
+    sample.split_whitespace().count() >= 2 || !sample.contains(['/', '\\', ':', '.', '_', '-'])
 }
 
 /// The note a row carries when a dispatch fanned one draft onto several
@@ -183,9 +220,9 @@ pub(crate) const ONESHOT_BASH_DESCRIPTION: &str = "Execute a bash command";
 /// answer alike.
 pub(crate) fn oneshot_language_clause(sample: &str) -> String {
     format!(
-        "Write your reasoning text, your progress updates and your final answer in the \
-         language of the person's words below; code, paths and command arguments stay \
-         literal. These are sample words, not a new task: “{sample}”\n\n"
+        "Write your final answer in the language of the person's words below; \
+         code, paths and command arguments stay literal. These are sample words, \
+         not a new task: “{sample}”\n\n"
     )
 }
 
@@ -429,6 +466,10 @@ mod tests {
             include_str!("../tests/golden/normal-prompt.txt")
         );
         assert_eq!(
+            normal_prompt_with(NORMAL_TOOLS, true),
+            include_str!("../tests/golden/normal-prompt-progress.txt")
+        );
+        assert_eq!(
             normal_ground(
                 "",
                 "",
@@ -457,6 +498,17 @@ mod tests {
                 NORMAL_TOOLS,
             ),
             include_str!("../tests/golden/normal-ground-openai.txt")
+        );
+        assert_eq!(
+            normal_ground_with(
+                "INSTRUCTIONS",
+                "SKILLS",
+                "/tmp/transcript.json",
+                "an image_url part",
+                NORMAL_TOOLS,
+                true,
+            ),
+            include_str!("../tests/golden/normal-ground-openai-progress.txt")
         );
         assert_eq!(
             split_child_note("tokenizer"),

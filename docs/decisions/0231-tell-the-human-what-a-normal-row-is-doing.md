@@ -4,7 +4,8 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted
+Accepted. Amended by
+[251](0251-keep-progress-updates-interactive-and-language-rules-on-visible-prose.md).
 
 ## Context
 

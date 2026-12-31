@@ -227,7 +227,7 @@
 | 0228 | [Start a retried row with a fresh conversation](0228-start-a-retried-row-with-a-fresh-conversation.md) | Accepted. Amended by [237](0237-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md): |
 | 0229 | [Materialize submodules in a superproject worktree](0229-materialize-submodules-in-a-superproject-worktree.md) | Accepted. Complements [190](0190-dispatch-along-the-repository-hierarchy.md) |
 | 0230 | [Send a oneshot row's model to the endpoint its candidate names](0230-send-a-oneshot-row-s-model-to-the-endpoint-its-candidate-names.md) | Accepted |
-| 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted |
+| 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted. Amended by |
 | 0232 | [Split a typed draft into the rows it names](0232-split-a-typed-draft-into-the-rows-it-names.md) | Accepted. Amended by |
 | 0233 | [Wait a minute out before a lost network fails a row](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md) | Accepted. Amended by [247](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) |
 | 0234 | [Clip a working round's line beside its bill and frame its progress sentence](0234-clip-a-working-round-s-line-beside-its-bill-and-frame-its-progress-sentence.md) | Accepted |
@@ -247,4 +247,5 @@
 | 0248 | [Paint the words on a border with the bottom row's own dim](0248-paint-the-words-on-a-border-with-the-bottom-row-s-own-dim.md) | Accepted. Amends |
 | 0249 | [Keep a oneshot row's effort its own and walk the whole ladder](0249-keep-a-oneshot-row-s-effort-its-own-and-walk-the-whole-ladder.md) | Accepted. Amends |
 | 0250 | [Keep the question on the line while the answer is typed](0250-keep-the-question-on-the-line-while-the-answer-is-typed.md) | Accepted. Amends |
+| 0251 | [Keep progress updates interactive and language rules on visible prose](0251-keep-progress-updates-interactive-and-language-rules-on-visible-prose.md) | Accepted. Amends |
 
