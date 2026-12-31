@@ -970,10 +970,30 @@ impl App {
     /// but a row is read only after the eye goes looking; the line that takes
     /// typing is where the eye already is. A draft being typed, a request in
     /// hand, or a question already refused keeps the line where it is.
+    ///
+    /// A draft that is answering a question is the one case where the line
+    /// already belongs to that question: the draft row says only `answer: `,
+    /// so the question it is answering stays written on the line above it for
+    /// as long as the words are being typed. Nothing is taken from the draft
+    /// to do that -- the question was on the line a moment ago and the human
+    /// is still reading it.
     pub fn offer_question(&mut self) {
-        if !matches!(self.mode, Mode::Normal) {
-            return;
-        }
+        // Which row's question the line is answerable to right now. A draft
+        // open for some other act -- a new task, a note, a rewrite -- keeps
+        // the line where it is, as does a draft put down, where the line
+        // belongs to the queue again.
+        let answering = match &self.mode {
+            Mode::Normal => None,
+            Mode::Input(input) => match input.kind {
+                // A draft the caret is in carries the question it is
+                // answering for as long as the words are being typed. A
+                // question put down with `Esc` before `s` was pressed is
+                // taken up again here: the human is now answering it, and
+                // reading it is the point.
+                InputKind::Answer(id) if input.focused => Some(id),
+                _ => return,
+            },
+        };
         // A row that is over asks nothing, so its question comes off the line
         // with it: a notice about a settled row would stand on the screen with
         // no answer that could ever clear it.
@@ -996,7 +1016,21 @@ impl App {
                 })
             });
         }
-        let Some((id, question)) = self.queue.awaiting_question(&self.declined) else {
+        // A draft being typed for an answer names the row whose question the
+        // line must carry: the first waiting row is not it when two rows ask
+        // at once, and reading the wrong question over the caret is worse than
+        // reading none. Every other draft -- a new task, a note, a rewrite --
+        // has already left through the `answering` match above.
+        let waiting = match answering {
+            Some(id) => self.queue.with_task(id, |node| {
+                let node = node?;
+                (node.state == NodeState::AwaitingInput)
+                    .then(|| node.question.clone().unwrap_or_default())
+                    .map(|question| (id, question))
+            }),
+            None => self.queue.awaiting_question(&self.declined),
+        };
+        let Some((id, question)) = waiting else {
             return;
         };
         // The line already carries this question, so it is not written twice.
@@ -1013,12 +1047,22 @@ impl App {
         }
         if self.notice.is_none() {
             let asked = question.trim();
-            let hint = if self.focused() == Some(id) {
-                "(s answers)"
-            } else {
-                "(s on its row answers)"
+            // A draft already opened for this answer is the line's own way to
+            // answer it, so the question is written without a key to press:
+            // `s` has nothing left to open, and a hint naming it would be a
+            // promise the screen cannot keep.
+            let said = match answering {
+                Some(_) => format!("{} asks: {asked}", self.title_of(id)),
+                None => {
+                    let hint = if self.focused() == Some(id) {
+                        "(s answers)"
+                    } else {
+                        "(s on its row answers)"
+                    };
+                    format!("{} asks: {asked} {hint}", self.title_of(id))
+                }
             };
-            self.notice = Some(format!("{} asks: {asked} {hint}", self.title_of(id)));
+            self.notice = Some(said);
             self.asked_on_line = Some(id);
         }
     }

@@ -1059,7 +1059,10 @@ wrapped across as many rows as the window can spare so a long question is read
 whole instead of cut at the glass), because a run that stops and says nothing
 leaves a still screen and no reason to press `s`; a draft being typed, a request in hand, or a question
 already put down keeps the line where it is, and `s` on a waiting row still
-opens it. The words are written as the human's next message, and the runner's
+opens it. While a draft is open to answer a question, that question stays on the
+notice above the words being typed: the row's `asker asks: ...` line is written
+without a key hint (there is nothing left for `s` to open) and it names the row
+being answered rather than the first waiting one (ADR 249). The words are written as the human's next message, and the runner's
 wait ends the moment the state is `Running` again. If the human takes the row away, or the
 task ends while the question stands, the wait ends with a tool result that says
 so instead of hanging: a question nobody can answer is not a reason to spin.

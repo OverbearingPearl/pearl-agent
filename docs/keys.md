@@ -215,8 +215,15 @@ explicit message still overrides it. Worktree removal stays conservative.
   the queue while the words wait (or completes a path under the caret); `Esc`
   puts a draft down with its words kept, and on a question the line is showing
   puts that question down for good: the row keeps it, and the line stops
-  offering it until the row asks something new. `C-c` does the same outside
-  plain style; in plain style it copies the draft's own selection instead.
+  offering it until the row asks something new — or until `s` on that row opens
+  an answer to it, which puts the question back on the line above the words.
+  `C-c` does the same outside plain style; in plain style it copies the draft's
+  own selection instead.
+- A question the human answers stays on the line above the answer being typed:
+  pressing `s` on a waiting row opens `answer: ` and does not take the question
+  off the glass. The line reads `<row> asks: <question>` — with no `(s answers)`
+  hint, since the draft is already open — and names the row being answered even
+  when several rows are waiting.
 - `y`, with the keys on the queue, copies the focused task — words, notices,
   answer — to the clipboard. While a draft is focused, `y` edits the draft: put
   it down with `Tab` or `Esc` (its words wait for `Tab` back), then press `y`

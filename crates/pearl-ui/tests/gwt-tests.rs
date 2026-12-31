@@ -2230,3 +2230,48 @@ gwt! {
         assert_eq!(app.queue.focus(), Some(rows[0]), "emacs M-{{ did not jump back to the running row");
     }
 }
+
+gwt! {
+    given "a row is waiting on a question the human has to answer"
+    when "the user presses s and starts typing the answer"
+    then "the question stays on the line above the words being typed" {
+        let queue = Queue::new();
+        let (asker, _) = queue.append("asker");
+        queue.start(asker).unwrap();
+        queue.ask(asker, "which file should I write the config into?").unwrap();
+        queue.focus_on(asker).unwrap();
+        let mut app = App::new(queue);
+        app.offer_question();
+        let asked = screen(&app, 100, 24);
+        assert!(
+            asked.contains("asker asks: which file should I write the config into?"),
+            "the question was not on the line to begin with:\n{asked}"
+        );
+
+        app.handle_key(key(KeyCode::Char('s')));
+        app.offer_question();
+        let opened = screen(&app, 100, 24);
+        assert!(
+            opened.contains("asker asks: which file should I write the config into?"),
+            "pressing s took the question off the line:\n{opened}"
+        );
+        assert!(
+            opened.contains("answer:"),
+            "s did not open an answer line:\n{opened}"
+        );
+
+        for c in "the config one".chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+        app.offer_question();
+        let typing = screen(&app, 100, 24);
+        assert!(
+            typing.contains("asker asks: which file should I write the config into?"),
+            "the question left the line while the answer was being typed:\n{typing}"
+        );
+        assert!(
+            typing.contains("answer: the config one"),
+            "the typed answer did not reach the line:\n{typing}"
+        );
+    }
+}

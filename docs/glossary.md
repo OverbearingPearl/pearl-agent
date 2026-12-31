@@ -360,6 +360,9 @@ and taken back out, it closes on the first of those keys and the surface says
 nothing, because there are no words to keep and no row to come back to. A
 question waiting for an answer is the one line that stays: the line is the
 whole of the question, so a draft holding it is a draft with something in it.
+While that draft is focused the question stays written on the line above the
+words: the draft row names only `answer: `, so the question it is answering
+belongs on the glass for as long as the human is typing (ADR 249).
 
 ### Continuation
 

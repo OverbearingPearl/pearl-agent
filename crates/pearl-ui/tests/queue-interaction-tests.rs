@@ -619,6 +619,75 @@ fn a_question_declined_once_is_offered_again_when_it_asks_anew() {
     );
 }
 
+#[rstest]
+fn a_question_stays_on_the_line_while_the_answer_is_typed() {
+    let queue = Queue::new();
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    queue.ask(asker, "which file?").unwrap();
+    queue.focus_on(asker).unwrap();
+    let mut app = App::new(queue);
+    app.set_panes(Panes::Queue);
+    app.offer_question();
+    says(
+        &app,
+        "which file?",
+        "the question was not offered on the line",
+    );
+
+    app.handle_key(key(KeyCode::Char('s')));
+    app.offer_question();
+    let opened = app.notice.as_deref().unwrap_or_default();
+    assert!(
+        opened.contains("asker asks: which file?"),
+        "s took the question off the line: {opened}"
+    );
+    assert!(
+        !opened.contains("(s answers)"),
+        "the line still promised a key that has nothing left to open: {opened}"
+    );
+
+    type_text(&mut app, "the config one");
+    app.offer_question();
+    let drawn = screen(&app, 80, 20);
+    assert!(
+        drawn.contains("asker asks: which file?"),
+        "the question left the line while the answer was being typed:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("answer: the config one"),
+        "the answer did not reach the line:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn the_question_over_the_answer_is_the_one_that_row_asked() {
+    let queue = Queue::new();
+    let (first, _) = queue.append("first");
+    let (second, _) = queue.append("second");
+    for id in [first, second] {
+        queue.start(id).unwrap();
+    }
+    queue.ask(first, "first asks?").unwrap();
+    queue.ask(second, "second asks?").unwrap();
+    queue.focus_on(second).unwrap();
+    let mut app = App::new(queue);
+    app.offer_question();
+
+    app.handle_key(key(KeyCode::Char('s')));
+    type_text(&mut app, "for the second");
+    app.offer_question();
+    let drawn = screen(&app, 100, 24);
+    assert!(
+        drawn.contains("second asks: second asks?"),
+        "the line carried the wrong row's question:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("first asks: first asks?"),
+        "the line carried another waiting row's question:\n{drawn}"
+    );
+}
+
 fn ctrl_alt(letter: char) -> KeyEvent {
     KeyEvent::new(
         KeyCode::Char(letter),
