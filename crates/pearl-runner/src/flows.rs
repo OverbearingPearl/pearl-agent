@@ -17,7 +17,7 @@ use crate::oneshot;
 use crate::progress::Reminder;
 use crate::replay::{look_image, normalize_tool_pairs, request_images};
 use crate::runner::{EMPTY_REPLY_DELAY_MS, MAX_NORMAL_TURNS, Runner, RunnerError};
-use crate::runner::{act, clip_said, outcome_of, round_turns, work};
+use crate::runner::{act, clip_said, outcome_of, retryable_provider_error, round_turns, work};
 use pearl_context::{ContextBudget, SAFETY_TOKENS, estimate_text, window_from_overflow};
 use pearl_core::NodeId;
 use pearl_log::Role as EntryRole;
@@ -584,7 +584,18 @@ impl<P: Provider + Sync> Runner<P> {
                     return Ok(());
                 }
                 Err(error) => {
-                    self.queue.fail(id, format!("provider: {error}"))?;
+                    let said = format!("provider: {error}");
+                    // A failure the ladder could not outlast is either the
+                    // world's (a socket that never came back) or the endpoint's
+                    // answer that this request will never get (ADR 235). Only
+                    // the first goes on with the conversation; a refusal the
+                    // endpoint meant starts over, because replaying it would
+                    // only refuse again.
+                    if retryable_provider_error(&error) {
+                        self.queue.fail_environment(id, said)?;
+                    } else {
+                        self.queue.fail(id, said)?;
+                    }
                     return Ok(());
                 }
             };
@@ -996,6 +1007,10 @@ impl<P: Provider + Sync> Runner<P> {
                     return Ok(());
                 }
                 Err(error) => {
+                    // A oneshot row keeps its conversation in this call, not in
+                    // the log: a retry rebuilds it from the instance prompt. So
+                    // there is nothing for `R` to go on with, and a lost socket
+                    // is recorded as a failed attempt like any other (ADR 235).
                     self.queue.fail(id, format!("provider: {error}"))?;
                     return Ok(());
                 }
