@@ -4,7 +4,9 @@ Date: 2026-11-29
 
 ## Status
 
-Accepted
+Accepted, completed by
+[243](0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md)
+on what the grant's two flags mean and on dropping the unused drive-root loop.
 
 ## Context
 

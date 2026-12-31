@@ -214,3 +214,46 @@ fn a_refused_scope_exclusion_names_the_standing_exception() {
         "excluding a path that was never in scope was accepted"
     );
 }
+
+#[test]
+fn discovery_applies_the_platforms_case_rule_to_machinery_names() {
+    // The directory names the walk skips, and PEARL's own runtime names, are
+    // case-insensitive on Windows and case-exact on Unix.
+    #[cfg(windows)]
+    {
+        assert!(skip_name("Target"), "Windows did not skip Target");
+        assert!(
+            skip_name("NODE_MODULES"),
+            "Windows did not skip NODE_MODULES"
+        );
+        assert!(skip_name("Thumbs.DB"), "Windows did not skip Thumbs.DB");
+        assert!(
+            pearl_runtime(".PEARL-OUT"),
+            "Windows did not fold runtime names"
+        );
+        assert!(
+            pearl_runtime("PEARL-LOG.JSONL"),
+            "Windows did not fold runtime names"
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(
+            !skip_name("Target"),
+            "Unix skipped a differently-cased directory"
+        );
+        assert!(
+            !skip_name("NODE_MODULES"),
+            "Unix skipped a differently-cased directory"
+        );
+        assert!(
+            !skip_name("Thumbs.DB"),
+            "Unix skipped a differently-cased OS file"
+        );
+        assert!(!pearl_runtime(".PEARL-OUT"), "Unix folded a runtime name");
+        assert!(
+            !pearl_runtime("PEARL-LOG.JSONL"),
+            "Unix folded a runtime name"
+        );
+    }
+}

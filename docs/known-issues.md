@@ -63,15 +63,16 @@ before it is treated as a measurement.
    path in `tools.rs` and the oneshot path both ask
    `pearl_sandbox::startup_refusal(rc)` now, and the Windows refusal table
    carries German, French, Spanish, Korean and Russian phrases.
-3. **Windows read grants are much narrower than "writes only" implies.** The
-   drive-root loop at `crates/pearl-sandbox/src/windows.rs:353-357` tests
-   `Path::new(&drive).parent().is_some()`, which is false for `C:\`, so the
-   drive root is never granted. Existing files are readable only under the
-   workspace, `%TEMP%`, Cargo caches and the spawned program's directories
-   (`crates/pearl-sandbox/src/windows.rs:358-391`, `:766-829`); the Rust
-   toolchain home, user-installed tools and global git config are outside them.
-   ADR 18 (`docs/decisions/0018-why-the-sandbox-bounds-writes-and-not-reads.md`)
-   says reads are open.
+3. **Windows read grants are narrower than "writes only" implies, by decision.**
+   The drive-root loop is gone: it tested `Path::new("C:\\").parent().is_some()`,
+   which is false for a drive root, so it never granted anything, and ADR 47
+   measured that a descriptor there walks the whole volume. A confined row now
+   reads the system's trees through `ALL APPLICATION PACKAGES` plus the
+   workspace, `%TEMP%`, Cargo caches, the named program's directory and the
+   directories above it (`crates/pearl-sandbox/src/windows.rs`, `program_dir`).
+   The Rust toolchain home, user-installed tools and global git config outside
+   those are not readable. ADR 18 is amended on the Windows read side by ADR 243
+   (`docs/decisions/0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md`).
 4. **The Windows default grants no loopback.** `Network::Loopback` maps to an
    empty capability list at `crates/pearl-sandbox/src/windows.rs:62-68`;
    `--allow-network` maps to `Network::Any` / `internetClient` only
@@ -95,16 +96,18 @@ before it is treated as a measurement.
    (`crates/pearl-runner/src/tools.rs`) asks the OEM code page through
    `MultiByteToWideChar` before falling back to `from_utf8_lossy`, and folds
    CRLF to LF on that platform alone.
-9. **Text file tools only read UTF-8.** `crates/pearl-tools/src/fs.rs:121`,
-   `:173`, `:186` use `read_to_string`; UTF-16 files saved by PowerShell or
-   older Windows editors are rejected, and UTF-8 writes normalize line endings.
-10. **Git path output is quoted for non-ASCII names.** `conflict_paths`,
-    `unmerged_paths`, `staged_paths` and the commit path diff call git without
-    `-z` or `core.quotepath=false`:
-    `crates/pearl-git/src/worktree.rs:745`, `:799`, `:814`, `:1061`;
-    `git()` (`crates/pearl-git/src/worktree.rs:79-81`) adds neither.
-    `submodule.rs:261-263` also splits `git config --get-regexp` output on
-    whitespace, truncating submodule paths with spaces.
+9. **Fixed: text file tools read UTF-16.** `read_text`, `read_window`,
+   `read_editable` and `write_editable` (`crates/pearl-tools/src/fs.rs`) decode
+   a UTF-16 file that begins with a byte-order mark and put the same encoding
+   back on a write; only a file whose first two bytes are a mark is read whole,
+   so an ordinary file is still streamed. Unix still reads UTF-8 through
+   `read_to_string`.
+10. **Fixed: git path output was quoted for non-ASCII names.**
+    `pearl_sandbox::git_command` passes `-c core.quotepath=false` and
+    `-c core.longpaths=true` on Windows alone, so a Chinese file name reaches a
+    tool call as itself instead of an octal escape; `submodule.rs` splits
+    `git config --get-regexp` on one whitespace character, so a submodule path
+    with a space is no longer truncated.
 
 ### Experience, reliability and safety — P1
 
@@ -112,42 +115,47 @@ before it is treated as a measurement.
     into Git Bash; examples include `crates/pearl-tools/src/fs.rs:29-32` and
     the worktree name built at `crates/pearl-git/src/worktree.rs:1414`.
 12. **Long paths.** Linked worktrees sit beside the repository as
-    `.pearl-line-<repo>-<slug>` (`crates/pearl-git/src/worktree.rs:1403-1414`);
-    `core.longpaths` is neither set nor checked.
-13. **`confine` is lexical.** `crates/pearl-tools/src/fs.rs:23-55` checks
-    components only; NTFS junctions and symlinks can point outside the
-    workspace for the in-process file tools.
-14. **Case-insensitive filesystem assumptions.** `SKIP_DIRS` and the name
-    comparisons at `crates/pearl-tools/src/scope.rs:17-25`, `:56` are
-    case-sensitive; only `.git` gets a case-insensitive check (`:417`). Glob
-    segments now fold ASCII case on Windows
-    (`crates/pearl-tools/src/search.rs`), and `strip_root` keeps the original
-    spelling of the tail (`crates/pearl-tools/src/paths.rs`).
-15. **External editor launch.** `crates/pearl-ui/src/external.rs:19-26` splits
-    `$EDITOR` on whitespace and `:107` spawns the program directly, so quoted
-    paths and `.cmd` shims such as Windows `code` fail; `:30-31` recommends
-    `code --wait` anyway.
+    `.pearl-line-<repo>-<slug>` (`crates/pearl-git/src/worktree.rs:1403-1414`).
+    git is now told `core.longpaths=true` on Windows, but nothing checks the
+    option against an existing user config and the Rust file tools still go
+    through the ordinary path ceiling.
+13. **Fixed: `confine` sees through a link.** On Windows `escapes_by_link`
+    canonicalizes the nearest existing ancestor of the path and refuses one
+    whose real path left the root, so an NTFS junction or symlink inside the
+    workspace can no longer reach outside it. Unix keeps its exact path test.
+14. **Fixed: the case rule follows the filesystem.** `skip_name` and
+    `pearl_runtime` fold ASCII case on Windows (`crates/pearl-tools/src/scope.rs`),
+    glob segments fold ASCII case there (`crates/pearl-tools/src/search.rs`),
+    and `strip_root` keeps the original spelling of the tail
+    (`crates/pearl-tools/src/paths.rs`). Unix keeps its case-exact match.
+15. **Fixed: external editor launch.** `split_editor_line` honours a quoted
+    programme path on Windows (`crates/pearl-ui/src/external.rs`), a `.cmd` or
+    `.bat` shim on `PATH` is resolved to the shim itself, and both `.exe` and
+    `.cmd` spellings of a known editor are recognised when deciding whether it
+    needs `--wait`. Unix keeps the whitespace split.
 16. **Fixed in the external crates: clipboard and terminal keys.** The Windows
     clipboard is asked through the Win32 API (`pearl-clipboard`), and the
     terminal probe reports the console's keys as carrying their own modifiers
     (`pearl-terminal`), so the editors' Ctrl/Alt letter bindings are back.
-    `crates/pearl-ui/src/terminal_copy.rs:64-69` still only recognises
-    `Apple_Terminal` as OSC 52 blind, so legacy conhost can swallow a copy; a
-    picture paste still starts `powershell` once.
-17. **Per-worktree AppContainer profiles and ACEs accumulate.** A profile SID is
-    derived from the workspace path (`crates/pearl-sandbox/src/windows.rs:501`,
-    `:351`), so every workline pays the grant walk
-    (`crates/pearl-sandbox/src/windows.rs:358-391`) again; nothing calls
+    `crates/pearl-ui/src/terminal_copy.rs` writes through the same Win32 API on
+    Windows and treats a console without `WT_SESSION` as OSC 52 blind, so a
+    copy lands in the clipboard instead of being swallowed. A picture paste
+    still starts `powershell` once.
+17. **Per-worktree AppContainer profiles and ACEs still accumulate.** A profile
+    SID is derived from the workspace path (`crates/pearl-sandbox/src/windows.rs:544`),
+    so every workline pays the grant walk again; nothing calls
     `DeleteAppContainerProfile` or removes the ACEs written to `%TEMP%`, Cargo
-    caches and program directories. `grant_path` always sets inheritable access
-    (`crates/pearl-sandbox/src/windows.rs:729`) and `inherit: false` only marks
-    the DACL protected (`:737-742`). See ADR 47
-    (`docs/decisions/0047-why-a-windows-grant-names-a-program-and-not-a-tree.md`).
-18. **Windows file replacement.** `crates/pearl-log/src/store.rs:154` renames
-    directly; `crates/pearl-log/src/index.rs:215-223` and
-    `crates/pearl-log/src/state.rs:433-441` fall back to remove-then-rename, and
-    `file_identity` returns `(0, 0)` off Unix
-    (`crates/pearl-log/src/index.rs:238-241`). The lease check uses PID
+    caches and program directories. The grant itself is fixed: `grant_path`
+    writes an inheriting ACE only when asked and never marks the DACL
+    protected, so a grant can add access and not take it away, and
+    `already_granted` compares the inheritance flag. See ADR 47 and ADR 243.
+18. **Fixed: Windows file replacement.** `pearl_log::store::replace_path` uses
+    `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on
+    Windows, so a reader sees the old file or the new one and never a gap;
+    `index.rs` and `state.rs` go through it. `file_identity` reads the volume
+    serial and file index through `GetFileInformationByHandle` on Windows and
+    keeps `(0, 0)` for "unknown", so the index cache no longer rebuilds on
+    every read. The lease check uses PID
     probing on Windows (`crates/pearl-log/src/lease.rs:77`).
 19. **Performance has no Windows gate.** CI's perf job runs on
     Ubuntu only (`.github/workflows/ci.yml:145-146`); the lane benchmark reports
@@ -167,12 +175,13 @@ before it is treated as a measurement.
     Unix-only cases in `crates/pearl-runner/tests/tools-tests.rs:111-155` and
     `crates/pearl/tests/default-model-tests.rs:113`. Sandbox stories on Windows
     drive `cmd /C` (`crates/pearl-sandbox/tests/sandbox-tests.rs:37-57`).
-21. **Documentation drift.** `docs/safety.md:7-8` promises "nothing for you to
-    install", but a row's shell is `cmd` and the picture clipboard still starts
-    PowerShell; ADR 18 describes drive-root read grants the code skips;
-    `crates/pearl-sandbox/src/windows.rs:690-694` says PATH, Node and the Rust
-    toolchain directories are granted, while `program_dir_uncached`
-    (`:779-829`) grants only the spawned program's directory and Git siblings.
+21. **Documentation drift.** `docs/safety.md:7-8` still promises "nothing for you
+    to install", but a row's shell on Windows is `cmd` and the picture clipboard
+    still starts PowerShell. The two ADR conflicts are closed: ADR 18 is amended
+    on the Windows read side and ADR 47 is completed, both by
+    [ADR 243](decisions/0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md),
+    and the stale comment about PATH, Node and the Rust toolchain is gone with
+    `read_roots`.
 22. **Nothing above has been run on a real Windows machine by this line.** The
     Windows branches compile for `x86_64-pc-windows-msvc`
     (`pearl-tools`, `pearl-sandbox`, `pearl-git`, `pearl-clipboard`), but the

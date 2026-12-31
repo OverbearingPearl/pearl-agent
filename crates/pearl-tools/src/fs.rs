@@ -51,7 +51,38 @@ pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
             _ => {}
         }
     }
-    Ok(root.join(&inside))
+    let joined = root.join(&inside);
+    // On Windows a junction or symlink inside the root can point outside it;
+    // the lexical walk above cannot see that. Ask the filesystem about the
+    // nearest object that already exists and refuse one whose real path left
+    // the root. Unix keeps its exact path test.
+    #[cfg(windows)]
+    if escapes_by_link(root, &joined) {
+        return Err(ToolError::Rejected(format!(
+            "path escapes the root: {rel} (workspace root is {})",
+            root.display()
+        )));
+    }
+    Ok(joined)
+}
+
+/// Whether `path`, or the nearest ancestor of it that exists on disk, resolves
+/// outside `root` through a reparse point (an NTFS junction or symlink).
+#[cfg(windows)]
+fn escapes_by_link(root: &Path, path: &Path) -> bool {
+    let Ok(root_real) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    let mut probe = path.to_path_buf();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&probe) {
+            return !pearl_core::paths::is_under(&real, &root_real);
+        }
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent.to_path_buf(),
+            _ => return false,
+        }
+    }
 }
 
 /// A workspace rooted at a directory.
@@ -118,7 +149,7 @@ impl Workspace {
     /// Read a file inside the root.
     pub fn read(&self, rel: &str) -> Result<String, ToolError> {
         let path = self.resolve(rel)?;
-        Ok(std::fs::read_to_string(path)?)
+        read_text(&path)
     }
 
     /// Read a run of lines from a file, and say how long the file is.
@@ -131,6 +162,23 @@ impl Workspace {
     /// whether to keep reading.
     pub fn read_window(&self, rel: &str, offset: usize, limit: usize) -> Result<Window, ToolError> {
         let path = self.resolve(rel)?;
+        // Windows editors may save a text file as UTF-16 with a byte-order
+        // mark; the stream below reads UTF-8. Only a file whose first two
+        // bytes are a mark is read whole and decoded, so an ordinary file is
+        // still streamed. Off Windows nothing changes.
+        #[cfg(windows)]
+        {
+            use std::io::Read as _;
+            let mut probe = [0u8; 2];
+            let mut head = std::fs::File::open(&path)?;
+            let read = head.read(&mut probe).unwrap_or(0);
+            if read == 2 && matches!(probe, [0xFF, 0xFE] | [0xFE, 0xFF]) {
+                let bytes = std::fs::read(&path)?;
+                if let Some((text, _)) = decode_utf16(&bytes) {
+                    return Ok(window_from_text(&text, offset, limit));
+                }
+            }
+        }
         let file = std::fs::File::open(&path)?;
         let mut reader = std::io::BufReader::new(file);
         let from = offset.max(1);
@@ -170,9 +218,9 @@ impl Workspace {
     /// Replace a unique anchor text with new text.
     pub fn edit(&mut self, rel: &str, anchor: &str, replacement: &str) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
-        let content = std::fs::read_to_string(&path)?;
+        let (content, utf16) = read_editable(&path)?;
         let updated = replace_once(&content, anchor, replacement)?;
-        std::fs::write(&path, updated)?;
+        write_editable(&path, &updated, utf16)?;
         Ok(())
     }
 
@@ -183,11 +231,11 @@ impl Workspace {
     /// a file the model must discover it has to describe twice.
     pub fn edit_many(&mut self, rel: &str, edits: &[(String, String)]) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
-        let mut content = std::fs::read_to_string(&path)?;
+        let (mut content, utf16) = read_editable(&path)?;
         for (anchor, replacement) in edits {
             content = replace_once(&content, anchor, replacement)?;
         }
-        std::fs::write(&path, content)?;
+        write_editable(&path, &content, utf16)?;
         Ok(())
     }
 
@@ -199,6 +247,126 @@ impl Workspace {
         }
         std::fs::write(&path, content)?;
         Ok(())
+    }
+}
+
+/// Read a whole text file. Unix reads UTF-8 exactly as before; Windows also
+/// decodes UTF-16 files saved with a byte-order mark by PowerShell or an older
+/// editor, which `read_to_string` would refuse as not text.
+fn read_text(path: &Path) -> Result<String, ToolError> {
+    #[cfg(windows)]
+    {
+        let bytes = std::fs::read(path)?;
+        if let Some((text, _)) = decode_utf16(&bytes) {
+            return Ok(text);
+        }
+        return String::from_utf8(bytes).map_err(|error| {
+            ToolError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(std::fs::read_to_string(path)?)
+    }
+}
+
+/// Read a file for an edit, also naming the encoding it arrived in so a write
+/// can put the same spelling back. Unix always answers plain UTF-8.
+fn read_editable(path: &Path) -> Result<(String, Option<bool>), ToolError> {
+    #[cfg(windows)]
+    {
+        let bytes = std::fs::read(path)?;
+        if let Some((text, little_endian)) = decode_utf16(&bytes) {
+            return Ok((text, Some(little_endian)));
+        }
+        return String::from_utf8(bytes)
+            .map(|text| (text, None))
+            .map_err(|error| {
+                ToolError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+            });
+    }
+    #[cfg(not(windows))]
+    {
+        Ok((std::fs::read_to_string(path)?, None))
+    }
+}
+
+/// Put an edited file back, preserving UTF-16 when it came that way.
+fn write_editable(path: &Path, text: &str, utf16: Option<bool>) -> Result<(), ToolError> {
+    match utf16 {
+        None => std::fs::write(path, text)?,
+        Some(little_endian) => {
+            let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+            bytes.extend(if little_endian {
+                [0xFF, 0xFE]
+            } else {
+                [0xFE, 0xFF]
+            });
+            for unit in text.encode_utf16() {
+                bytes.extend(if little_endian {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            std::fs::write(path, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// Decode UTF-16 text that begins with a byte-order mark, returning the text
+/// and whether the bytes were little-endian. `None` when there is no mark or
+/// the body is not a whole number of code units. Pure, so the rule is tested
+/// on every platform even though only the Windows file path uses it.
+#[cfg(any(windows, test))]
+fn decode_utf16(bytes: &[u8]) -> Option<(String, bool)> {
+    let (body, little_endian) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (rest, true),
+        [0xFE, 0xFF, rest @ ..] => (rest, false),
+        _ => return None,
+    };
+    if body.len() % 2 != 0 {
+        return None;
+    }
+    let units: Vec<u16> = body
+        .chunks_exact(2)
+        .map(|pair| {
+            if little_endian {
+                u16::from_le_bytes([pair[0], pair[1]])
+            } else {
+                u16::from_be_bytes([pair[0], pair[1]])
+            }
+        })
+        .collect();
+    Some((String::from_utf16_lossy(&units), little_endian))
+}
+
+/// The same window `read_window` streams, cut from decoded text so a UTF-16
+/// file on Windows is read through the one line rule.
+#[cfg(windows)]
+fn window_from_text(text: &str, offset: usize, limit: usize) -> Window {
+    let from = offset.max(1);
+    let mut lines: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    let mut held = 0usize;
+    for raw in text.split_inclusive('\n') {
+        total += 1;
+        if total < from || lines.len() >= limit || held >= READ_BYTES {
+            continue;
+        }
+        let mut line = raw.to_string();
+        while line.ends_with('\n') || line.ends_with('\r') {
+            line.pop();
+        }
+        held += line.len();
+        lines.push(line);
+    }
+    Window {
+        lines,
+        total,
+        from,
+        bytes: held >= READ_BYTES,
     }
 }
 
@@ -306,5 +474,29 @@ mod tests {
         let content = "a\r\nb\r\nc\n";
         let updated = replace_once(content, "b\nc", "B\nC").expect("anchor found");
         assert_eq!(updated, "a\r\nB\r\nC\n");
+    }
+
+    #[test]
+    fn a_utf16_file_with_a_mark_is_decoded_in_either_byte_order() {
+        let mut little = vec![0xFF, 0xFE];
+        for unit in "one\r\ntwo".encode_utf16() {
+            little.extend(unit.to_le_bytes());
+        }
+        let (text, le) = super::decode_utf16(&little).expect("LE mark");
+        assert!(le, "little-endian mark was read as big-endian");
+        assert_eq!(text, "one\r\ntwo");
+
+        let mut big = vec![0xFE, 0xFF];
+        for unit in "one\r\ntwo".encode_utf16() {
+            big.extend(unit.to_be_bytes());
+        }
+        let (text, le) = super::decode_utf16(&big).expect("BE mark");
+        assert!(!le, "big-endian mark was read as little-endian");
+        assert_eq!(text, "one\r\ntwo");
+
+        assert!(
+            super::decode_utf16(b"plain utf-8").is_none(),
+            "a file without a UTF-16 mark was treated as UTF-16"
+        );
     }
 }

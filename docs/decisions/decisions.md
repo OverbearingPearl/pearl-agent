@@ -45,7 +45,7 @@
 | 0043 | [Why an endpoint is read when it is typed](0043-why-an-endpoint-is-read-when-it-is-typed.md) | Accepted |
 | 0044 | [Why an example underlines the part the human types](0044-why-an-example-underlines-the-part-the-human-types.md) | Amended by [ADR 63](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md) |
 | 0046 | [Why a torn tail is put right at open](0046-why-a-torn-tail-is-put-right-at-open.md) | Accepted |
-| 0047 | [Why a Windows grant names a program and not a tree](0047-why-a-windows-grant-names-a-program-and-not-a-tree.md) | Accepted |
+| 0047 | [Why a Windows grant names a program and not a tree](0047-why-a-windows-grant-names-a-program-and-not-a-tree.md) | Accepted, completed by |
 | 0048 | [Why accepting work is an undo, not a review](0048-why-accepting-work-is-an-undo-not-a-review.md) | Accepted. Amended by [89](0089-why-a-topic-is-a-work-line.md): a lane's |
 | 0049 | [Why a landing is computed against the copy the child was given](0049-why-a-landing-is-computed-against-the-copy-the-child-was-given.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0050 | [Why the suite is a command the human names](0050-why-the-suite-is-a-command-the-human-names.md) | Accepted |
@@ -239,4 +239,5 @@
 | 0240 | [Drop a mouse escape tail in a focused draft](0240-drop-a-mouse-escape-tail-in-a-focused-draft.md) | Accepted. Extends |
 | 0241 | [Read a draft's split before it is committed and cut joins whole](0241-read-a-draft-s-split-before-it-is-committed-and-cut-joins-whole.md) | Accepted. Amends |
 | 0242 | [Quote the person's own words so a row answers in their language](0242-quote-the-person-s-own-words-so-a-row-answers-in-their-language.md) | Accepted. Amends |
+| 0243 | [Why a confined Windows row reads its toolchain and not its drive](0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md) | Accepted. Amends |
 

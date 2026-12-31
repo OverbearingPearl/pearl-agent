@@ -6,7 +6,9 @@ Date: 2026-11-24
 
 Accepted, amended by
 [64](0064-why-a-repository-outside-the-tree-is-inside-the-write-root.md)
-on the write side.
+on the write side, and by
+[243](0243-why-a-confined-windows-row-reads-its-toolchain-and-not-its-drive.md)
+on the Windows read side.
 
 ## Context
 

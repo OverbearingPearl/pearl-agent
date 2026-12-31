@@ -165,7 +165,7 @@ pub(crate) fn load_index(path: &Path, meta: &std::fs::Metadata) -> Option<LogInd
     if disk.v != DISK_INDEX_VERSION {
         return None;
     }
-    let id = file_identity(meta);
+    let id = file_identity(path, meta);
     let len = meta.len();
     let mtime = meta.modified().ok();
     if len < disk.len || (disk.scanned > 0 && len < disk.scanned) {
@@ -212,11 +212,7 @@ pub(crate) fn save_index(path: &Path, index: &LogIndex) -> std::io::Result<()> {
         .unwrap_or_else(|| "index".into());
     let tmp = idx.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, &bytes)?;
-    if std::fs::rename(&tmp, &idx).is_ok() {
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(&idx);
-    let result = std::fs::rename(&tmp, &idx);
+    let result = crate::store::replace_path(&tmp, &idx);
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -229,14 +225,41 @@ pub(crate) fn log_indexes() -> &'static Mutex<HashMap<PathBuf, LogIndex>> {
     LOG_INDEXES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Which file a metadata reading describes: device and inode on Unix, volume
+/// serial and file index on Windows. The index cache compares this to notice
+/// that the log at a path was replaced by a different file.
 #[cfg(unix)]
-pub(crate) fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+pub(crate) fn file_identity(_path: &Path, meta: &std::fs::Metadata) -> (u64, u64) {
     use std::os::unix::fs::MetadataExt;
     (meta.dev(), meta.ino())
 }
 
-#[cfg(not(unix))]
-pub(crate) fn file_identity(_: &std::fs::Metadata) -> (u64, u64) {
+/// Windows has no inode on `Metadata`; the identity is read from an open
+/// handle. A file that cannot be opened answers `(0, 0)`, which the cache reads
+/// as "unknown" and rebuilds rather than trusting.
+#[cfg(windows)]
+pub(crate) fn file_identity(path: &Path, _meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let Ok(file) = std::fs::File::open(path) else {
+        return (0, 0);
+    };
+    // SAFETY: the handle is live for the duration of the call and the output
+    // points at a zeroed struct owned by this frame.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+    if ok == 0 {
+        return (0, 0);
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    (u64::from(info.dwVolumeSerialNumber), index)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn file_identity(_path: &Path, _meta: &std::fs::Metadata) -> (u64, u64) {
     (0, 0)
 }
 
@@ -253,7 +276,7 @@ pub(crate) fn refresh_index(path: &Path, index: &mut LogIndex) -> Result<()> {
 pub(crate) fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
     let meta = std::fs::metadata(path)?;
     let len = meta.len();
-    let id = file_identity(&meta);
+    let id = file_identity(path, &meta);
     let mtime = meta.modified().ok();
     if len < index.scanned
         || id != index.id

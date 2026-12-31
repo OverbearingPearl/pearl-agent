@@ -259,9 +259,16 @@ fn discover_submodules(
         return;
     };
     for line in text(&out_git).lines() {
-        let mut parts = line.split_whitespace();
-        let Some(key) = parts.next() else { continue };
-        let Some(rel) = parts.next() else { continue };
+        // `git config --get-regexp` separates the key from the value with one
+        // whitespace character; the value itself may hold spaces, so split
+        // once instead of on every whitespace run.
+        let Some((key, rel)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let rel = rel.trim_start();
+        if rel.is_empty() {
+            continue;
+        }
         let name = key
             .strip_prefix("submodule.")
             .and_then(|k| k.strip_suffix(".path"))

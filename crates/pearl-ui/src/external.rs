@@ -21,9 +21,83 @@ fn editor() -> Option<(String, Vec<String>)> {
         .iter()
         .find_map(|name| std::env::var(name).ok())
         .filter(|worth| !worth.trim().is_empty())?;
-    let mut words = line.split_whitespace().map(String::from);
+    let mut words = split_editor_line(&line).into_iter();
     let program = words.next()?;
     Some((program, words.collect()))
+}
+
+/// Split an editor command line into its programme and arguments.
+///
+/// Unix keeps the original whitespace split: the shell that launched PEARL
+/// already chose the quoting. Windows programme paths routinely hold spaces
+/// (`C:\Program Files\...`), so there a double-quoted run is one word and
+/// the backslash rules `CommandLineToArgvW` uses are honoured.
+#[cfg(not(windows))]
+fn split_editor_line(line: &str) -> Vec<String> {
+    line.split_whitespace().map(String::from).collect()
+}
+
+#[cfg(windows)]
+fn split_editor_line(line: &str) -> Vec<String> {
+    split_windows_command_line(line)
+}
+
+/// `CommandLineToArgvW`'s splitting, enough for an `$EDITOR` line: blanks
+/// separate words except inside double quotes, two backslashes before a quote
+/// become one and a backslash doubles as an escape only before a quote.
+#[cfg(any(windows, test))]
+fn split_windows_command_line(line: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                in_word = true;
+                quoted = !quoted;
+            }
+            '\\' if quoted || chars.peek() == Some(&'"') => {
+                let mut count = 1usize;
+                while chars.peek() == Some(&'\\') {
+                    chars.next();
+                    count += 1;
+                }
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    for _ in 0..count / 2 {
+                        word.push('\\');
+                    }
+                    if count % 2 == 0 {
+                        quoted = false;
+                    } else {
+                        word.push('"');
+                    }
+                    in_word = true;
+                } else {
+                    for _ in 0..count {
+                        word.push('\\');
+                    }
+                    in_word = true;
+                }
+            }
+            c if c.is_whitespace() && !quoted => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            c => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    words
 }
 
 /// What to name in the notice when no editor can hold the terminal.
@@ -43,7 +117,20 @@ fn takes_no_terminal(program: &str, args: &[String]) -> Option<String> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(program);
-    let name = name.strip_suffix(".exe").unwrap_or(name).to_lowercase();
+    // On Windows the PATH holds `code.cmd` shims as often as `.exe`; the
+    // programme behind either is the same `code` that needs `--wait`.
+    let mut name = name.to_lowercase();
+    #[cfg(windows)]
+    for suffix in [".exe", ".cmd", ".bat"] {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            name = stripped.to_string();
+            break;
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(stripped) = name.strip_suffix(".exe") {
+        name = stripped.to_string();
+    }
     let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
     let batch = has(&["--batch", "-batch"]);
     let why = match name.as_str() {
@@ -185,6 +272,24 @@ mod tests {
         assert_eq!(super::resolve("emacsclient"), "emacsclient");
         #[cfg(not(windows))]
         assert_eq!(super::resolve("code --wait"), "code --wait");
+    }
+
+    #[test]
+    fn given_a_quoted_editor_path_when_split_then_spaces_stay_in_the_program() {
+        let words = split_windows_command_line(
+            r#""C:\Program Files\Microsoft VS Code\Code.exe" --wait --reuse-window"#,
+        );
+        assert_eq!(
+            words,
+            vec![
+                r"C:\Program Files\Microsoft VS Code\Code.exe".to_string(),
+                "--wait".to_string(),
+                "--reuse-window".to_string(),
+            ],
+            "a quoted editor path was split on its spaces"
+        );
+        let words = split_windows_command_line(r#"code --wait"#);
+        assert_eq!(words, vec!["code".to_string(), "--wait".to_string()]);
     }
 
     #[cfg(windows)]

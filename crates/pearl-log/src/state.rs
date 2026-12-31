@@ -430,11 +430,7 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         file.write_all(bytes)?;
         file.sync_all()?;
     }
-    if std::fs::rename(&tmp, path).is_ok() {
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(path);
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    if let Err(e) = crate::store::replace_path(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }

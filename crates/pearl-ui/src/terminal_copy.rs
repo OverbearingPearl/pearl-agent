@@ -34,6 +34,14 @@ pub use pearl_clipboard::osc52;
 
 /// Hand the text over, and say what happened.
 pub fn deliver(text: &str) -> Delivery {
+    // Windows has no terminal-mediated clipboard worth trusting: legacy
+    // conhost swallows OSC 52 without a word. Ask the system clipboard
+    // directly through the Win32 API `pearl-clipboard` owns, and fall through
+    // to the file when that API refuses.
+    #[cfg(windows)]
+    if pearl_clipboard::Clipboard::write_text(&pearl_clipboard::SystemClipboard, text) {
+        return Delivery::Copied;
+    }
     if blind() {
         return std::fs::write(store_path(), text)
             .map(|_| Delivery::Filed(store_path()))
@@ -62,6 +70,14 @@ pub fn store_path() -> PathBuf {
 /// purpose: it is a guess about someone else's program, and a wrong guess that
 /// hides a working copy is worse than a try that fails loudly.
 fn blind() -> bool {
+    #[cfg(windows)]
+    {
+        // Windows Terminal sets WT_SESSION and understands OSC 52; legacy
+        // conhost does not, so only it takes the file fallback.
+        if std::env::var_os("WT_SESSION").is_none() {
+            return true;
+        }
+    }
     matches!(
         std::env::var("TERM_PROGRAM").as_deref(),
         Ok("Apple_Terminal")

@@ -23,9 +23,9 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
-    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, NO_INHERITANCE,
+    PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+    SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -362,11 +362,14 @@ pub fn spawn_confined(
         let mut attr_list = if confined {
             let sid = sid_for(root)?;
 
-            for drive in read_roots(root) {
-                if std::path::Path::new(&drive).parent().is_some() {
-                    let _ = granted_path(sid, &drive, false, false);
-                }
-            }
+            // Reads are not open on Windows the way they are on macOS and
+            // Linux: an AppContainer touches nothing it was not granted. A
+            // drive root is deliberately not granted -- writing a descriptor
+            // there walks the whole volume (ADR 47), and the system's own
+            // trees are already readable through ALL APPLICATION PACKAGES. What
+            // is granted instead is the workspace, the scratch and cache roots,
+            // the directory the named program stands in, and the directories
+            // above it so a runtime can resolve its own root.
             for dir in program_dir(program) {
                 let mut parent = std::path::Path::new(&dir).parent();
                 while let Some(step) = parent {
@@ -643,7 +646,7 @@ fn already_granted(sid: *mut core::ffi::c_void, path: &str, write: bool, inherit
             }
             let travels = (*ace).Header.AceFlags as u32 & SUB_CONTAINERS_AND_OBJECTS_INHERIT != 0;
             let held = std::ptr::addr_of_mut!((*ace).SidStart).cast::<core::ffi::c_void>();
-            if EqualSid(held, sid) != 0 && (*ace).Mask & wanted == wanted && (!inherit || travels) {
+            if EqualSid(held, sid) != 0 && (*ace).Mask & wanted == wanted && travels == inherit {
                 found = true;
                 break;
             }
@@ -707,32 +710,11 @@ fn quote(s: &str) -> String {
     out
 }
 
-/// Grant the AppContainer SID change access to a path (best effort).
-/// The drive roots a confined child may read: the workspace's own drive and
-/// the system drive, which is where the toolchain lives.
-fn read_roots(root: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut push = |p: String| {
-        if p.len() >= 2 && p.as_bytes()[1] == b':' {
-            let drive = format!("{}\\", &p[..2]);
-            if !out.contains(&drive) {
-                out.push(drive);
-            }
-        }
-    };
-    push(root.to_string());
-    if let Ok(sys) = std::env::var("SystemDrive") {
-        push(sys);
-    }
-    out
-}
-
-/// The directories the programs a command may name stand in: every entry on
-/// PATH, the three Git directories that hold an executable or the library
-/// beside it, Node, and the Rust toolchain's own `bin` directories. Leaves,
-/// not trees: an inheritable ACE is written to every object under the path it
-/// is set on, and granting `Git` or `.rustup` whole cost minutes per launch.
-
+/// Grant the AppContainer SID access to one path: read for the directories a
+/// program runs from and the files beside it, write for the workspace and the
+/// scratch roots. `inherit` makes the ACE travel to children; without it the
+/// object alone is granted, which keeps a directory grant from walking the
+/// tree it holds.
 fn grant_path(
     sid: *mut core::ffi::c_void,
     root: &str,
@@ -766,22 +748,27 @@ fn grant_path(
         let mut access: EXPLICIT_ACCESS_W = std::mem::zeroed();
         access.grfAccessPermissions = if write { 0x001F_01FF } else { 0x0012_0089 };
         access.grfAccessMode = GRANT_ACCESS;
-        access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+        // `inherit` decides whether this ACE reaches children. The DACL itself
+        // is never protected: marking it protected would strip every inherited
+        // ACE the object already had, and the ACE flag is what governs
+        // propagation. A non-inheriting ACE on a directory therefore grants
+        // that directory alone, which is what traversal and file-by-file
+        // program grants need.
+        access.grfInheritance = if inherit {
+            SUB_CONTAINERS_AND_OBJECTS_INHERIT
+        } else {
+            NO_INHERITANCE
+        };
         access.Trustee = trustee;
         let mut new_dacl = std::ptr::null_mut();
         let rc = SetEntriesInAclW(1, &access, dacl, &mut new_dacl);
         if rc != 0 {
             return Err(io::Error::other(format!("SetEntriesInAcl: {rc}")));
         }
-        let info = if inherit {
-            DACL_SECURITY_INFORMATION
-        } else {
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
-        };
         let rc = SetNamedSecurityInfoW(
             path.as_ptr(),
             SE_FILE_OBJECT,
-            info,
+            DACL_SECURITY_INFORMATION,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             new_dacl,

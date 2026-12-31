@@ -35,6 +35,42 @@ pub enum StoreError {
 
 pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 
+/// Put the file at `tmp` in `dest`'s place in one step, so a reader sees
+/// either the old file or the new one. On Windows that is `MoveFileExW` with
+/// `MOVEFILE_REPLACE_EXISTING`: `std::fs::rename` there can fail when the
+/// destination is momentarily open and leaves no way to avoid a window in
+/// which the destination does not exist. Unix keeps `std::fs::rename`.
+pub(crate) fn replace_path(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        };
+        let from: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: both pointers name NUL-terminated UTF-16 buffers that live
+        // for the call, and the flags are the documented replace form.
+        let ok = unsafe {
+            MoveFileExW(
+                from.as_ptr(),
+                to.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        let _ = std::fs::remove_file(tmp);
+        return Err(error);
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(tmp, dest)
+    }
+}
+
 /// The open writer and the next sequence number, shared by every clone. One
 /// lock covers both so a record's number and its place in the file cannot
 /// disagree, and the file is opened once rather than on every append.
@@ -155,7 +191,7 @@ impl Store {
             }
             out.flush()?;
         }
-        std::fs::rename(&tmp, &self.path)?;
+        replace_path(&tmp, &self.path)?;
         let after = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
         let mut journal = self
             .journal

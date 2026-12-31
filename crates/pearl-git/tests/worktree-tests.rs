@@ -1539,3 +1539,44 @@ fn given_a_nested_submodule_when_a_superproject_worktree_is_created_then_every_l
     );
     assert!(!path.exists(), "the line worktree stayed behind");
 }
+
+#[rstest]
+#[cfg(windows)]
+fn given_a_submodule_path_with_spaces_when_repositories_are_listed_then_the_path_is_kept() {
+    let sup = repo();
+    let sub = repo();
+    let sub_text = sub.path().to_str().unwrap().to_string();
+    git(
+        sup.path(),
+        &["submodule", "add", "-q", &sub_text, "libs/my sub"],
+    );
+    git(sup.path(), &["commit", "-qm", "add submodule with a space"]);
+
+    let repos = pearl_git::submodule::repositories(sup.path());
+
+    assert!(
+        repos.iter().any(|(name, path)| name == "my sub"
+            && std::fs::canonicalize(path).unwrap()
+                == std::fs::canonicalize(sup.path().join("libs/my sub")).unwrap()),
+        "a submodule path with a space was truncated: {repos:?}"
+    );
+}
+
+#[rstest]
+#[cfg(windows)]
+fn given_a_non_ascii_file_when_a_row_commits_it_then_its_real_name_is_reported() {
+    let dir = repo();
+    std::fs::write(dir.path().join("中文.txt"), "changed").unwrap();
+
+    let outcome = commit_paths(dir.path(), "add a Chinese-named file", &["中文.txt".into()])
+        .expect("commit the file");
+
+    match outcome {
+        CommitOutcome::Committed { paths, .. } => assert_eq!(
+            paths,
+            vec!["中文.txt".to_string()],
+            "git quoted the non-ASCII path instead of naming the file"
+        ),
+        other => panic!("expected a commit, got {other:?}"),
+    }
+}

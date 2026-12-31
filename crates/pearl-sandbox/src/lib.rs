@@ -32,6 +32,17 @@ pub use windows::capabilities;
 /// dropped before git starts.
 pub fn git_command() -> std::process::Command {
     let mut command = std::process::Command::new("git");
+    // Windows-only: git quotes non-ASCII paths as octal escapes in every path
+    // listing unless told otherwise, which turns a real file name into a
+    // string no tool call can open. `core.quotepath=false` leaves the names as
+    // the filesystem spells them. Unix keeps git's own default, byte for byte.
+    #[cfg(target_os = "windows")]
+    {
+        command.args(["-c", "core.quotepath=false"]);
+        // Windows worktree paths can exceed the old MAX_PATH; let git use the
+        // long-path form there. Unix has no such ceiling.
+        command.args(["-c", "core.longpaths=true"]);
+    }
     for key in [
         "GIT_DIR",
         "GIT_WORK_TREE",
