@@ -224,11 +224,12 @@
 | 0225 | [Alert the decode rate on a time-weighted minute rate, not its worst sample](0225-alert-the-decode-rate-on-a-time-weighted-minute-rate-not-its-worst-sample.md) | Accepted. Amends |
 | 0226 | [Bound shell output and guide paths in the normal prompt](0226-bound-shell-output-and-guide-paths-in-the-normal-prompt.md) | Accepted. Amends [221](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md) |
 | 0227 | [Keep the act on hand to one row and unfold it with T](0227-keep-the-act-on-hand-to-one-row-and-unfold-it-with-t.md) | Accepted |
-| 0228 | [Start a retried row with a fresh conversation](0228-start-a-retried-row-with-a-fresh-conversation.md) | Accepted. |
+| 0228 | [Start a retried row with a fresh conversation](0228-start-a-retried-row-with-a-fresh-conversation.md) | Accepted. Amended by [235](0235-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md): |
 | 0229 | [Materialize submodules in a superproject worktree](0229-materialize-submodules-in-a-superproject-worktree.md) | Accepted. Complements [190](0190-dispatch-along-the-repository-hierarchy.md) |
 | 0230 | [Send a oneshot row's model to the endpoint its candidate names](0230-send-a-oneshot-row-s-model-to-the-endpoint-its-candidate-names.md) | Accepted |
 | 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted |
 | 0232 | [Split a typed draft into the rows it names](0232-split-a-typed-draft-into-the-rows-it-names.md) | Accepted |
 | 0233 | [Wait a minute out before a lost network fails a row](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md) | Accepted. |
 | 0234 | [Clip a working round's line beside its bill and frame its progress sentence](0234-clip-a-working-round-s-line-beside-its-bill-and-frame-its-progress-sentence.md) | Accepted |
+| 0235 | [Retry a lost network by going on and a failed task by starting over](0235-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md) | Accepted. |
 

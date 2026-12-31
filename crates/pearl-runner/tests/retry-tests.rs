@@ -144,3 +144,124 @@ fn given_the_default_patience_when_a_real_launch_is_built_then_it_outlasts_an_or
         "the first retry is no longer quick enough to hide a reset socket"
     );
 }
+
+/// A provider that builds one tool round, loses the socket on the next
+/// request, and answers once the row goes on. It keeps every request so a
+/// story can compare the resumed one with the one that failed.
+struct LosesSocketMidConversation {
+    calls: AtomicUsize,
+    asked: std::sync::Mutex<Vec<CompletionRequest>>,
+}
+
+impl Provider for LosesSocketMidConversation {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        match n {
+            0 => Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![pearl_provider::ToolCall {
+                    id: "kept-call".into(),
+                    kind: "function".into(),
+                    function: pearl_provider::Function {
+                        name: "read".into(),
+                        arguments: r#"{"path":"kept.txt"}"#.into(),
+                    },
+                }],
+                usage: Default::default(),
+            }),
+            1 => Err(ProviderError::Transport(String::from(
+                "connection reset by peer",
+            ))),
+            _ => Ok(Completion::text("continued", "mock")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn given_a_lost_socket_when_a_row_is_retried_then_it_goes_on_with_its_own_rounds() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("kept.txt"), "KEPT-ROUND-MARKER").unwrap();
+    let store = Store::open(dir.path().join("resume.jsonl")).unwrap();
+    let provider = LosesSocketMidConversation {
+        calls: AtomicUsize::new(0),
+        asked: std::sync::Mutex::new(Vec::new()),
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite)
+        .with_retry_delays([]);
+    let (id, _) = a.queue.append("finish the work");
+    a.run().await.unwrap();
+
+    let failed = a.queue.get(id).unwrap();
+    assert_eq!(
+        failed.state,
+        NodeState::Failed,
+        "a lost socket did not fail the row"
+    );
+    assert_eq!(failed.attempt, 0, "a first run already counted as a retry");
+
+    a.queue.retry(id).unwrap();
+    let resumed = a.queue.get(id).unwrap();
+    assert_eq!(
+        resumed.attempt, 0,
+        "a retry of a lost socket started a fresh attempt instead of going on"
+    );
+    assert!(
+        resumed
+            .notices
+            .iter()
+            .any(|notice| notice.contains("earlier rounds are kept")),
+        "the report did not say the retry went on: {:?}",
+        resumed.notices
+    );
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+
+    let asked = a.provider().asked.lock().unwrap();
+    assert_eq!(
+        asked.len(),
+        3,
+        "the resumed row did not ask the provider once more"
+    );
+    let resumed_request = &asked[2];
+    // The rounds the failed request carried are the rounds the resumed one
+    // carries. The one thing it does not have is the trailing live progress
+    // reminder, which the loop rewrites for every round and is not the
+    // conversation.
+    let carried: Vec<_> = resumed_request
+        .messages
+        .iter()
+        .map(|message| (message.role, message.content.as_str()))
+        .collect();
+    assert_eq!(
+        carried[0].0,
+        pearl_provider::Role::System,
+        "the resumed request lost its system prompt"
+    );
+    assert_eq!(
+        carried[1],
+        (pearl_provider::Role::User, "finish the work"),
+        "the resumed request did not start at the task it was given"
+    );
+    assert!(
+        carried
+            .iter()
+            .any(|(role, content)| *role == pearl_provider::Role::Tool
+                && content.contains("KEPT-ROUND-MARKER")),
+        "the resumed request lost the tool round it had already run: {carried:?}"
+    );
+    assert!(
+        carried
+            .iter()
+            .all(|(_, content)| !content.contains("was started over")
+                && !content.contains("are not replayed")),
+        "a fresh-attempt note was put in front of a row that went on: {carried:?}"
+    );
+}

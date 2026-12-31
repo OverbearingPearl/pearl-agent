@@ -128,9 +128,19 @@ async fn given_a_failed_row_when_it_is_retried_then_the_old_rounds_are_not_repla
         .map(|message| message.content.as_str())
         .collect();
     assert_eq!(
-        tasks,
-        ["start a clean retry"],
+        tasks.len(),
+        2,
+        "the retry did not carry exactly its task and its one failure note: {tasks:?}"
+    );
+    assert_eq!(
+        tasks[0], "start a clean retry",
         "the retry replayed the old task or added it twice"
+    );
+    assert!(
+        tasks[1].contains("an earlier attempt at this task failed and was started over")
+            && tasks[1].contains("provider: refused (400): the first attempt ends here"),
+        "the fresh attempt was not told what failed: {:?}",
+        tasks[1]
     );
     assert!(
         retry

@@ -4,7 +4,8 @@ Date: 2026-12-30
 
 ## Status
 
-Accepted.
+Accepted. Amended by [235](0235-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md):
+a row whose *world* failed goes on with its own conversation instead.
 
 ## Context
 

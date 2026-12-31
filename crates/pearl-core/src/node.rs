@@ -125,6 +125,21 @@ pub struct Frame {
     pub progress: String,
 }
 
+/// What stopped a row, which is what tells `R` whether it goes on with the
+/// conversation it built or starts a fresh attempt (ADR 228, ADR 235).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FailKind {
+    /// The world the row ran in failed, not its work: a lost socket, a timeout
+    /// that outlived the ladder, an endpoint that answered nothing. The
+    /// conversation is intact and worth continuing, so retry resumes it.
+    Environment,
+    /// The work itself failed: the model's answer never parsed, the row ran
+    /// out of rounds, the context outgrew the window, the checkout was missing.
+    /// Retry starts the task again from its words.
+    Task,
+}
+
 /// What one task's work came to, read back from the log rather than from a
 /// snapshot: the answer, the thinking, and the bill for each round.
 #[derive(Debug, Clone, Default)]
@@ -139,11 +154,30 @@ pub struct Node {
     pub id: NodeId,
     #[serde(default)]
     pub serial: u64,
-    /// How many times the human has retried this row. A retry starts a fresh
-    /// attempt: every entry the runner appends carries this number, and replay
-    /// ignores an earlier attempt of the same row.
+    /// How many fresh attempts this row has been started on. A retry that
+    /// starts over raises it: every entry the runner appends carries this
+    /// number, and replay ignores an earlier attempt of the same row. A retry
+    /// that goes on with the conversation a lost network interrupted leaves it
+    /// where it is (ADR 228, ADR 235).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attempt: u32,
+    /// Which kind of failure stopped the row, when the state is `Failed`. It is
+    /// what `retry` reads to decide between resuming and starting over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_kind: Option<FailKind>,
+    /// The failure a fresh attempt is told once: the one note that crosses
+    /// from the attempt before it, and never the rounds that failed (ADR 228,
+    /// ADR 235). A retry that goes on with the conversation it already has
+    /// leaves this empty -- nothing was lost, so nothing is said. The runner
+    /// takes it when it writes the next request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_note: Option<String>,
+    /// The task line of the current attempt is in the log already. A run that
+    /// goes on with an attempt already begun -- a pause resumed, a restart, a
+    /// row a lost network failed -- must not write the task a second time, or
+    /// every later request would carry it twice (ADR 235).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub task_logged: bool,
     /// The fixed work line this row belongs to.
     #[serde(default)]
     pub line: Option<NodeId>,
@@ -330,6 +364,9 @@ impl Node {
             id,
             serial: 0,
             attempt: 0,
+            fail_kind: None,
+            retry_note: None,
+            task_logged: false,
             line,
             title: title.into(),
             key: None,

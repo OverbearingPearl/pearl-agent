@@ -116,7 +116,7 @@ use thiserror::Error;
 use crate::event::Event;
 use crate::id::NodeId;
 use crate::line::Line;
-use crate::node::{Frame, Node, NodeState, Position, Request, Steering};
+use crate::node::{FailKind, Frame, Node, NodeState, Position, Request, Steering};
 use crate::verb::Verb;
 
 /// An illegal transition or a reference to a node that is not there.
@@ -2263,12 +2263,44 @@ impl Queue {
         Ok(())
     }
 
+    /// Fail a row because its work failed: `retry` will start it over from its
+    /// words (ADR 228).
     pub fn fail(&self, id: NodeId, error: impl Into<String>) -> Result<Vec<Event>> {
-        self.tree().fail(id, error)
+        self.tree().fail(id, error, FailKind::Task)
+    }
+
+    /// Fail a row because the world it ran in failed -- a lost socket, a
+    /// timeout that outlived the ladder, an endpoint that answered nothing.
+    /// The conversation is intact, so `retry` goes on with it (ADR 235).
+    pub fn fail_environment(&self, id: NodeId, error: impl Into<String>) -> Result<Vec<Event>> {
+        self.tree().fail(id, error, FailKind::Environment)
     }
 
     pub fn retry(&self, id: NodeId) -> Result<Vec<Event>> {
         self.tree().retry(id)
+    }
+
+    /// The failure a fresh attempt is told, taken once: the note is written to
+    /// the log the first time the row's request is built and never again
+    /// (ADR 235). A resumed row leaves none.
+    pub fn take_retry_note(&self, id: NodeId) -> Option<String> {
+        self.tree()
+            .node_mut_report_state(id)
+            .ok()?
+            .retry_note
+            .take()
+    }
+
+    /// The task line of this attempt is in the log now, so a run that goes on
+    /// with the attempt does not write it again.
+    pub fn mark_task_logged(&self, id: NodeId) -> Result<()> {
+        let mut tree = self.tree();
+        let node = tree.node_mut_report_state(id)?;
+        if node.task_logged {
+            return Ok(());
+        }
+        node.task_logged = true;
+        Ok(())
     }
 
     pub fn resume_stopped(&self) -> Resumed {
@@ -3682,9 +3714,11 @@ impl Tree {
         Ok(vec![self.set_state(id, NodeState::Done)?])
     }
 
-    fn fail(&mut self, id: NodeId, error: impl Into<String>) -> Result<Vec<Event>> {
+    fn fail(&mut self, id: NodeId, error: impl Into<String>, kind: FailKind) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
-        self.node_mut(id)?.error = Some(error.into());
+        let node = self.node_mut(id)?;
+        node.error = Some(error.into());
+        node.fail_kind = Some(kind);
         Ok(vec![self.set_state(id, NodeState::Failed)?])
     }
 
@@ -3728,21 +3762,46 @@ impl Tree {
         })
     }
 
+    /// Put a settled row back on the queue.
+    ///
+    /// A row that failed because the world failed -- a lost socket, a timeout,
+    /// an endpoint that answered nothing -- goes on with the conversation it
+    /// built: its attempt is unchanged, so replay keeps every round, and the
+    /// next request is the one that failed, byte for byte (ADR 235). A row
+    /// that failed at its work, or that a human finished or cancelled, starts
+    /// a fresh attempt, leaves the old rounds behind, and tells the new one in
+    /// one line what failed (ADR 228, ADR 235).
     fn retry(&mut self, id: NodeId) -> Result<Vec<Event>> {
-        let state = self.node(id)?.state;
+        let node = self.node(id)?;
+        let state = node.state;
         if !matches!(
             state,
             NodeState::Failed | NodeState::Cancelled | NodeState::Done
         ) {
             return Err(Verb::Retry.wrong_state(id, state));
         }
+        let resume = state == NodeState::Failed && node.fail_kind == Some(FailKind::Environment);
+        let failure = node.error.clone();
         let n = self.node_mut(id)?;
-        n.attempt = n.attempt.saturating_add(1);
+        if resume {
+            // The conversation is whole and the request that failed is the
+            // request the next round makes: nothing is said to the model, not
+            // even a word about the interruption (ADR 235).
+            n.notices.push(String::from(
+                "retry: going on with the attempt already begun; the earlier rounds are kept",
+            ));
+            n.retry_note = None;
+        } else {
+            n.attempt = n.attempt.saturating_add(1);
+            n.task_logged = false;
+            n.steering.clear();
+            n.retry_note = failure.filter(|failure| !failure.trim().is_empty());
+        }
+        n.fail_kind = None;
         n.error = None;
         n.result = None;
         n.held = false;
         n.restored_held = false;
-        n.steering.clear();
         n.frame = None;
         n.question = None;
         n.activity = None;

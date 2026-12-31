@@ -75,7 +75,7 @@ pub const FIELD_SEP: &str = "\u{22ee} ";
 pub use event::Event;
 pub use id::NodeId;
 pub use line::Line;
-pub use node::{Frame, Node, NodeState, Position, Report, Request, Steering};
+pub use node::{FailKind, Frame, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
 pub use queue::{
     ForkAt, Queue, QueueError, Resumed, RowsShown, ViewRows, WaitReason, canonical_work, same_repo,
