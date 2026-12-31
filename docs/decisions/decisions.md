@@ -246,4 +246,5 @@
 | 0247 | [Retry a mid-stream break once and bill the round it lost](0247-retry-a-mid-stream-break-once-and-bill-the-round-it-lost.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) |
 | 0248 | [Paint the words on a border with the bottom row's own dim](0248-paint-the-words-on-a-border-with-the-bottom-row-s-own-dim.md) | Accepted. Amends |
 | 0249 | [Keep a oneshot row's effort its own and walk the whole ladder](0249-keep-a-oneshot-row-s-effort-its-own-and-walk-the-whole-ladder.md) | Accepted. Amends |
+| 0250 | [Keep the question on the line while the answer is typed](0250-keep-the-question-on-the-line-while-the-answer-is-typed.md) | Accepted. Amends |
 

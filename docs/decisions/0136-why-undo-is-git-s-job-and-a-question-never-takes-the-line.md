@@ -7,7 +7,10 @@ Date: 2026-12-21
 Accepted. Supersedes [66](0066-why-the-row-is-the-unit-of-undo.md) and the key
 bindings in [71](0071-why-the-key-that-moves-a-row-also-stops-it.md) and
 [72](0072-why-a-move-gives-the-run-back.md) that named `z` and `Z`. Amends
-[28](0028-why-undo-replays-one-operation-instead-of-a-tree.md).
+[28](0028-why-undo-replays-one-operation-instead-of-a-tree.md). Amended by
+[250](0250-keep-the-question-on-the-line-while-the-answer-is-typed.md): a
+question stays on the line while the answer to it is being typed, and names the
+row being answered.
 
 ## Context
 
