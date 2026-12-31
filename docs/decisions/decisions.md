@@ -235,4 +235,5 @@
 | 0236 | [Ask the human before a draft is split or a row is dispatched](0236-ask-the-human-before-a-draft-is-split-or-a-row-is-dispatched.md) | Accepted. Amends |
 | 0237 | [Retry a lost network by going on and a failed task by starting over](0237-retry-a-lost-network-by-going-on-and-a-failed-task-by-starting-over.md) | Accepted. |
 | 0238 | [Tell a fanned-out child which line it owns](0238-tell-a-fanned-out-child-which-line-it-owns.md) | Accepted. Amends |
+| 0239 | [Drop a mouse escape tail in a focused draft](0239-drop-a-mouse-escape-tail-in-a-focused-draft.md) | Accepted |
 

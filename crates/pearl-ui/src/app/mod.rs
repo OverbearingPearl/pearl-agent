@@ -1389,10 +1389,12 @@ pub struct App {
     /// The document's length when the human last walked back, so the distance
     /// they chose is carried across the rounds that landed since.
     pub report_seen: std::cell::Cell<usize>,
-    /// When the last mouse event arrived. A fast wheel split mid-sequence
-    /// leaves its tail (`M`, `m`, `d`, `?`, `;`) to be read as a key, so a
-    /// bare character arriving in the same breath as a mouse event is treated
-    /// as part of the mouse sequence rather than as a keypress.
+    /// When the last mouse event arrived. A fast wheel or a drag split
+    /// mid-sequence leaves its tail (`M`, `m`, `d`, `?`, `;`) to be read as a
+    /// key, so a bare character arriving in the same breath as a mouse event
+    /// is treated as part of the mouse sequence rather than as a keypress --
+    /// in a focused draft too, where a release's own `m` would otherwise be
+    /// typed into the words being selected.
     last_mouse: std::cell::Cell<Option<std::time::Instant>>,
     /// The task the page was chosen in. A page belongs to a task, not to the
     /// window: a distance carried across a change of task is a distance nobody

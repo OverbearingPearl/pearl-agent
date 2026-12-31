@@ -4850,6 +4850,60 @@ fn a_wheel_tail_in_the_report_does_not_open_the_model_picker() {
     );
 }
 
+/// A drag with Shift pressed is the terminal's, and the release that ends it
+/// spells an `m` at the end of its escape. When that escape arrives in two
+/// reads the `m` reaches the app as a bare key; with a draft open it was typed
+/// into the words being selected, so the frame redrew and the terminal
+/// dropped the selection the human had just made.
+#[rstest]
+fn a_mouse_release_tail_does_not_type_into_an_open_draft() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Plain, queue);
+    app.handle_key(key(KeyCode::Char('a')));
+    for c in "draft ".chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    let before = draft(&app).draft.text().to_owned();
+
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Up(crossterm::event::MouseButton::Left),
+        column: 3,
+        row: 2,
+        modifiers: KeyModifiers::SHIFT,
+    });
+    app.handle_key(key(KeyCode::Char('m')));
+
+    assert_eq!(
+        draft(&app).draft.text(),
+        before,
+        "the release's tail was typed into the draft being selected"
+    );
+}
+
+/// The tail is a mouse sequence's, not the human's: a letter the sequence
+/// never ends in still reaches the draft in the breath of a mouse event, and
+/// a modified key never counts as a tail.
+#[rstest]
+fn a_mouse_tail_guard_lets_an_ordinary_letter_through() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Plain, queue);
+    app.handle_key(key(KeyCode::Char('a')));
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Up(crossterm::event::MouseButton::Left),
+        column: 3,
+        row: 2,
+        modifiers: KeyModifiers::SHIFT,
+    });
+    app.handle_key(key(KeyCode::Char('x')));
+    assert_eq!(
+        draft(&app).draft.text(),
+        "x",
+        "the guard swallowed a letter the human typed"
+    );
+}
+
 #[rstest]
 fn opening_thinking_rests_the_report_at_the_thinking_head() {
     let queue = Queue::new();
